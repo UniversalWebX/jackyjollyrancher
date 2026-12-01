@@ -2,7 +2,7 @@
 {% block body %}
 <div class="wrap center">
   <div class="badge">J</div>
-  <h1>Order a candy</h1>
+  <h1>Order a Jolly Rancher from Jacky</h1>
   <p class="muted">One per person, per day.</p>
 
   {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!</div>{% endif %}
@@ -11,7 +11,7 @@
   <form class="card" method="post" action="/order" style="text-align:left">
     <label for="name">Your name</label>
     <input id="name" name="name" type="text" maxlength="40" required autocomplete="name"
-           value="{{ name or '' }}" placeholder="e.g. Alex Johnson">
+           value="{{ name or '' }}" placeholder="e.g. Aengus Johnson">
 
     <div style="margin-top:18px"><label>Candy</label></div>
     <button type="button" id="jr" class="choice selected" aria-pressed="true">Jolly Rancher</button>
