@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Admin · Jolly Rancher Orders{% endblock %}
+{% block body %}
+<div class="wrap wide">
+  <div class="top">
+    <h1>Orders</h1>
+    <form method="post" action="/admin/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="sm">Log out</button>
+    </form>
+  </div>
+
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, m in msgs %}<div class="msg {{ cat }}">{{ m }}</div>{% endfor %}
+  {% endwith %}
+
+  <div class="card">
+    <h2>All orders</h2>
+    <p class="muted" id="count">{{ today_count }} today ({{ day }}) · refreshes every 10 seconds</p>
+    <table>
+      <thead><tr><th>Name</th><th>Placed</th><th>Status</th><th></th></tr></thead>
+      <tbody id="orders"></tbody>
+    </table>
+    <p id="empty" class="muted" style="display:none">No orders yet.</p>
+  </div>
+
+  <div class="card">
+    <h2>Who can order more?</h2>
+    <p class="muted">Default limit for everyone is <strong id="deflim">{{ default_limit }}</strong> per day. Add a name below to give that person a different daily limit (matching ignores capitals and extra spaces).</p>
+    <form method="post" action="/admin/limit" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="text" name="name" placeholder="Person's name" maxlength="40" required>
+      <input type="number" name="limit" min="0" max="100" value="3" style="max-width:110px;flex:none" required>
+      <button class="primary">Set limit per day</button>
+    </form>
+    <table style="margin-top:14px">
+      <thead><tr><th>Name</th><th>Daily limit</th><th>Used today</th><th></th></tr></thead>
+      <tbody id="allow"></tbody>
+    </table>
+    <hr class="hr">
+    <form method="post" action="/admin/default" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <span><strong>Default limit for everyone else:</strong></span>
+      <input type="number" name="limit" min="0" max="100" value="{{ default_limit }}" style="max-width:110px;flex:none">
+      <button>Save default</button>
+    </form>
+  </div>
+</div>
+
+<script>
+const CSRF = {{ csrf_token()|tojson }};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function btn(action, fields, label, cls){
+  const f = Object.entries(fields).map(([k,v])=>`<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
+  return `<form class="inline" method="post" action="${action}"><input type="hidden" name="csrf" value="${CSRF}">${f}<button class="sm ${cls}">${label}</button></form>`;
+}
+function render(d){
+  document.getElementById('count').textContent = `${d.today_count} today (${d.day}) · refreshes every 10 seconds`;
+  document.getElementById('deflim').textContent = d.default_limit;
+  document.getElementById('empty').style.display = d.orders.length ? 'none' : 'block';
+  document.getElementById('orders').innerHTML = d.orders.map(o => {
+    const t = new Date(o.created_at).toLocaleString();
+    const next = o.status === 'done' ? 'new' : 'done';
+    return `<tr><td><strong>${esc(o.name)}</strong></td><td>${esc(t)}</td>
+      <td><span class="pill ${o.status}">${o.status === 'done' ? 'fulfilled' : 'new'}</span></td>
+      <td style="text-align:right">${btn(`/admin/order/${o.id}/status`, {status: next}, o.status==='done'?'Undo':'Mark fulfilled', '')}
+      ${btn(`/admin/order/${o.id}/delete`, {}, 'Delete', '')}</td></tr>`;
+  }).join('');
+  document.getElementById('allow').innerHTML = d.allowances.length ? d.allowances.map(a =>
+    `<tr><td><strong>${esc(a.name)}</strong></td><td>${a.limit}</td><td>${a.used}</td>
+     <td style="text-align:right">${btn('/admin/limit/delete', {key: a.key}, 'Remove', '')}</td></tr>`
+  ).join('') : '<tr><td colspan="4" class="muted">No overrides yet.</td></tr>';
+}
+async function refresh(){
+  try { const r = await fetch('/admin/data', {credentials:'same-origin'}); if (r.ok) render(await r.json()); } catch(e){}
+}
+render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'orders': orders, 'allowances': allowances}|tojson }});
+setInterval(refresh, 10000);
+</script>
+{% endblock %}

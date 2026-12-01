@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Admin login{% endblock %}
+{% block body %}
+<div class="wrap center">
+  <div class="badge">J</div>
+  <h1>Admin login</h1>
+  {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
+  <form class="card" method="post" style="text-align:left">
+    <label for="pw">Password</label>
+    <input id="pw" type="password" name="password" required autofocus>
+    <button type="submit" class="primary full">Log in</button>
+  </form>
+</div>
+{% endblock %}

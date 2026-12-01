@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="wrap center">
+  <div class="badge">J</div>
+  <h1>Order a Jolly Rancher</h1>
+  <p class="muted">One per person, per day.</p>
+
+  {% if success %}<div class="msg ok">Thanks {{ success }}, your order is in!</div>{% endif %}
+  {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
+
+  <form class="card" method="post" action="/order" style="text-align:left">
+    <label for="name">Your name</label>
+    <input id="name" name="name" type="text" maxlength="40" required autocomplete="name"
+           value="{{ name or '' }}" placeholder="e.g. Alex Johnson">
+    <button type="submit" class="primary full">Place order</button>
+  </form>
+</div>
+{% endblock %}
