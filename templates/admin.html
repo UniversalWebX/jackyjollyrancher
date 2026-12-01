@@ -18,7 +18,7 @@
     <h2>All orders</h2>
     <p class="muted" id="count">{{ today_count }} today ({{ day }}) · refreshes every 10 seconds</p>
     <table>
-      <thead><tr><th>Name</th><th>Placed</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Candy</th><th>Placed</th><th>Status</th><th></th></tr></thead>
       <tbody id="orders"></tbody>
     </table>
     <p id="empty" class="muted" style="display:none">No orders yet.</p>
@@ -61,7 +61,7 @@ function render(d){
   document.getElementById('orders').innerHTML = d.orders.map(o => {
     const t = new Date(o.created_at).toLocaleString();
     const next = o.status === 'done' ? 'new' : 'done';
-    return `<tr><td><strong>${esc(o.name)}</strong></td><td>${esc(t)}</td>
+    return `<tr><td><strong>${esc(o.name)}</strong></td><td>${esc(o.candy)}</td><td>${esc(t)}</td>
       <td><span class="pill ${o.status}">${o.status === 'done' ? 'fulfilled' : 'new'}</span></td>
       <td style="text-align:right">${btn(`/admin/order/${o.id}/status`, {status: next}, o.status==='done'?'Undo':'Mark fulfilled', '')}
       ${btn(`/admin/order/${o.id}/delete`, {}, 'Delete', '')}</td></tr>`;

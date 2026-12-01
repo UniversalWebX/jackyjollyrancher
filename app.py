@@ -33,6 +33,7 @@ if USE_PG:
     import psycopg
 
 _write_lock = threading.Lock()
+DEFAULT_CANDY = "Jolly Rancher"
 
 
 # ---------- database ----------
@@ -71,9 +72,17 @@ def init_db():
             id {pk},
             name TEXT NOT NULL,
             name_key TEXT NOT NULL,
+            candy TEXT NOT NULL DEFAULT 'Jolly Rancher',
             day TEXT NOT NULL,
             created_at TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'new')""")
+        # migrate databases created before the candy column existed
+        if USE_PG:
+            db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS candy TEXT NOT NULL DEFAULT 'Jolly Rancher'")
+        else:
+            cols = [r[1] for r in db.q("PRAGMA table_info(orders)").fetchall()]
+            if "candy" not in cols:
+                db.q("ALTER TABLE orders ADD COLUMN candy TEXT NOT NULL DEFAULT 'Jolly Rancher'")
         db.q("CREATE INDEX IF NOT EXISTS idx_orders_key_day ON orders(name_key, day)")
         db.q("""CREATE TABLE IF NOT EXISTS allowances (
             name_key TEXT PRIMARY KEY,
@@ -159,10 +168,14 @@ def index():
 @app.post("/order")
 def order():
     name = norm(request.form.get("name", ""))
+    other = norm(request.form.get("other", ""))
+    candy = other or DEFAULT_CANDY
     if not name or len(name) > 40:
-        return render_template("index.html", error="Please enter your name (up to 40 characters)."), 400
+        return render_template("index.html", other=other, error="Please enter your name (up to 40 characters)."), 400
+    if len(candy) > 40:
+        return render_template("index.html", name=name, other=other, error="Candy name is too long (max 40 characters)."), 400
     if rate_limited("order", 15, 60):
-        return render_template("index.html", error="Slow down a little and try again in a minute."), 429
+        return render_template("index.html", name=name, other=other, error="Slow down a little and try again in a minute."), 429
 
     nk, day = key_of(name), today()
     with _write_lock, DB() as db:
@@ -170,11 +183,11 @@ def order():
         limit = limit_for(db, nk)
         if used >= limit:
             return render_template(
-                "index.html", name=name,
+                "index.html", name=name, other=other,
                 error=f"Sorry {name}, you've already ordered your Jolly Rancher for today. Come back tomorrow!"), 429
-        db.q("INSERT INTO orders (name, name_key, day, created_at) VALUES (?,?,?,?)",
-             (name, nk, day, datetime.now(TZ).isoformat(timespec="seconds")))
-    return render_template("index.html", success=name)
+        db.q("INSERT INTO orders (name, name_key, candy, day, created_at) VALUES (?,?,?,?,?)",
+             (name, nk, candy, day, datetime.now(TZ).isoformat(timespec="seconds")))
+    return render_template("index.html", success=name, candy=candy)
 
 
 @app.get("/healthz")
@@ -212,7 +225,7 @@ def admin_logout():
 def load_admin_data():
     day = today()
     with DB() as db:
-        orders = db.q("SELECT id, name, created_at, status, day FROM orders ORDER BY id DESC LIMIT 500").fetchall()
+        orders = db.q("SELECT id, name, created_at, status, day, candy FROM orders ORDER BY id DESC LIMIT 500").fetchall()
         allow = db.q("""SELECT a.name_key, a.display_name, a.daily_limit,
                         (SELECT COUNT(*) FROM orders o WHERE o.name_key=a.name_key AND o.day=?)
                         FROM allowances a ORDER BY a.display_name""", (day,)).fetchall()
@@ -220,7 +233,7 @@ def load_admin_data():
         today_count = db.q("SELECT COUNT(*) FROM orders WHERE day=?", (day,)).fetchone()[0]
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
-        "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4]) for r in orders],
+        "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5]) for r in orders],
         "allowances": [dict(key=r[0], name=r[1], limit=r[2], used=r[3]) for r in allow],
     }
 

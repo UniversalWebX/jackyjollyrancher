@@ -2,17 +2,30 @@
 {% block body %}
 <div class="wrap center">
   <div class="badge">J</div>
-  <h1>Order a Jolly Rancher</h1>
+  <h1>Order a candy</h1>
   <p class="muted">One per person, per day.</p>
 
-  {% if success %}<div class="msg ok">Thanks {{ success }}, your order is in!</div>{% endif %}
+  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!</div>{% endif %}
   {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
 
   <form class="card" method="post" action="/order" style="text-align:left">
     <label for="name">Your name</label>
     <input id="name" name="name" type="text" maxlength="40" required autocomplete="name"
            value="{{ name or '' }}" placeholder="e.g. Alex Johnson">
+
+    <div style="margin-top:18px"><label>Candy</label></div>
+    <button type="button" id="jr" class="choice selected" aria-pressed="true">Jolly Rancher</button>
+    <input id="other" name="other" type="text" maxlength="40" value="{{ other or '' }}"
+           placeholder="Or type a different candy">
+    <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher.</p>
     <button type="submit" class="primary full">Place order</button>
   </form>
 </div>
+<script>
+const jr = document.getElementById('jr'), other = document.getElementById('other');
+function sync(){ const on = !other.value.trim(); jr.classList.toggle('selected', on); jr.setAttribute('aria-pressed', on); }
+jr.addEventListener('click', () => { other.value = ''; sync(); });
+other.addEventListener('input', sync);
+sync();
+</script>
 {% endblock %}
