@@ -20,7 +20,8 @@ from flask import (Flask, Response, abort, g, flash, jsonify, redirect, render_t
                    request, send_from_directory, session, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from validation import clean_phone, fmt_phone, validate_name
+from validation import (clean_contact, clean_phone, fmt_phone, match_roster, name_key, name_tokens,
+                        parse_roster, validate_name)
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
@@ -53,6 +54,7 @@ VERIFY_ON = bool(TWILIO_SID and TWILIO_TOKEN and TWILIO_VERIFY)
 SMS_DAILY_CAP = int(os.environ.get("SMS_DAILY_CAP", "150"))      # stops anyone running up your text bill
 ALLOW_INTL_SMS = os.environ.get("ALLOW_INTL_SMS") == "1"         # texts to non-US/Canada numbers are off by default
 _sms_budget = {"day": "", "n": 0}
+MAX_PDF = 600_000      # bytes; the schedule PDF is kept in the database/backup
 FULFILLED_TTL = 3600   # fulfilled orders disappear from the admin list after this many seconds
 
 
@@ -105,6 +107,7 @@ def init_db():
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT ''")
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT ''")
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfilled_at TEXT NOT NULL DEFAULT ''")
+            db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup TEXT NOT NULL DEFAULT ''")
         else:
             cols = [r[1] for r in db.q("PRAGMA table_info(orders)").fetchall()]
             if "candy" not in cols:
@@ -115,6 +118,8 @@ def init_db():
                 db.q("ALTER TABLE orders ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
             if "fulfilled_at" not in cols:
                 db.q("ALTER TABLE orders ADD COLUMN fulfilled_at TEXT NOT NULL DEFAULT ''")
+            if "pickup" not in cols:
+                db.q("ALTER TABLE orders ADD COLUMN pickup TEXT NOT NULL DEFAULT ''")
         # orders already marked fulfilled before this feature: start their one-hour timer now
         db.q("UPDATE orders SET fulfilled_at=? WHERE status='done' AND fulfilled_at=''",
              (datetime.now(TZ).isoformat(timespec="seconds"),))
@@ -205,7 +210,7 @@ def snapshot():
         return {
             "version": 2,
             "orders": [list(r) for r in db.q(
-                "SELECT id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at FROM orders ORDER BY id").fetchall()],
+                "SELECT id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at, pickup FROM orders ORDER BY id").fetchall()],
             "allowances": [list(r) for r in db.q(
                 "SELECT name_key, display_name, daily_limit FROM allowances ORDER BY name_key").fetchall()],
             "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
@@ -217,7 +222,7 @@ def snapshot():
 def _valid(data):
     try:
         return (isinstance(data, dict)
-                and all(len(r) in (7, 8, 10) for r in data.get("orders", []))
+                and all(len(r) in (7, 8, 10, 11) for r in data.get("orders", []))
                 and all(len(r) == 4 for r in data.get("accounts", []))
                 and all(len(r) == 3 for r in data.get("allowances", []))
                 and all(len(r) == 2 for r in data.get("settings", [])))
@@ -231,8 +236,8 @@ def replace_all(data):
         for t in ("orders", "allowances", "settings") + (("accounts",) if "accounts" in data else ()):
             db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
-            r = list(r) + [""] * (10 - len(r))     # older backup files lack the color/phone/fulfilled_at columns
-            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at) VALUES (?,?,?,?,?,?,?,?,?,?)", r)
+            r = list(r) + [""] * (11 - len(r))     # older backup files lack the color/phone/fulfilled_at/pickup columns
+            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at, pickup) VALUES (?,?,?,?,?,?,?,?,?,?,?)", r)
         for r in data.get("accounts", []):
             db.q("INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)", r)
         for r in data.get("allowances", []):
@@ -407,6 +412,57 @@ def limit_for(db, name_key: str) -> int:
     return int(row[0]) if row else default_limit(db)
 
 
+def get_setting(db, key, default=""):
+    row = db.q("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def put_setting(db, key, value):
+    db.q("""INSERT INTO settings (key, value) VALUES (?,?)
+            ON CONFLICT (key) DO UPDATE SET value=excluded.value""", (key, value))
+
+
+def roster_list(db):
+    return parse_roster(get_setting(db, "roster"))
+
+
+def out_of_stock(db):
+    return [c for c in get_setting(db, "out_of_stock").split(",") if c in COLORS and c != "Any"]
+
+
+def blocklist(db):
+    try:
+        return json.loads(get_setting(db, "blocklist", "[]"))
+    except ValueError:
+        return []
+
+
+def block_entry(text):
+    """Admin typed a name, phone number or email. Returns (entry, error)."""
+    text = norm(text)
+    if "@" in text:
+        v, err = clean_contact(text)
+        return ({"t": "email", "v": v, "label": v}, None) if not err else (None, err)
+    if len(re.sub(r"\D", "", text)) >= 7 or text.startswith("+"):
+        v, err = clean_phone(text, strict=False)
+        return ({"t": "phone", "v": v, "label": fmt_phone(v)}, None) if not err else (None, err)
+    if not name_tokens(text):
+        return None, "Enter a name, phone number or email."
+    return {"t": "name", "v": name_key(text), "label": text}, None
+
+
+def is_blocked(db, contact="", *names):
+    for e in blocklist(db):
+        if e["t"] in ("phone", "email") and contact and e["v"] == contact:
+            return True
+        if e["t"] == "name" and any(n and name_key(n) == e["v"] for n in names):
+            return True
+    return False
+
+
+BLOCKED_MSG = "Sorry, this account can't be used to sign up or order. Please talk to Jacky."
+
+
 # very small in-memory rate limiter (per IP) to blunt spam
 _hits = {}
 
@@ -520,7 +576,13 @@ def current_account():
 @app.context_processor
 def inject_common():
     pend = session.get("pending")
-    return {"colors": COLORS, "verify_on": VERIFY_ON,
+    if request.endpoint in ("index", "order", "signin", "verify"):
+        with DB() as db:
+            out, has_pdf = out_of_stock(db), bool(get_setting(db, "schedule_pdf"))
+    else:
+        out, has_pdf = [], False
+    return {"colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf,
+            "all_out": all(c in out for c in COLORS if c != "Any"),
             "pending_phone": fmt_phone(pend["phone"]) if pend else None,
             "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
 
@@ -543,27 +605,45 @@ def _finish_signin(phone, name):
 
 @app.post("/account")
 def signin():
-    """Step 1: name + phone. Texts a code when verification is on; otherwise signs in right away."""
+    """Step 1: name + phone/email. Only people on the class list can create an account."""
     check_csrf()
     raw_name, raw_phone = norm(request.form.get("name", "")), request.form.get("phone", "")
     ctx = dict(name=raw_name, phone=raw_phone)
     if rate_limited("signin", 10, 300):
         return render_template("index.html", signin_error="Too many tries. Wait a few minutes.", **ctx), 429
-    phone, perr = clean_phone(raw_phone, strict=not VERIFY_ON)
+    phone, perr = clean_contact(raw_phone, strict=not VERIFY_ON, allow_email=not VERIFY_ON)
     if perr:
         return render_template("index.html", signin_error=perr, **ctx), 400
     with DB() as db:
         row = db.q("SELECT name, name_key FROM accounts WHERE phone=?", (phone,)).fetchone()
+        roster = roster_list(db)
+        blocked = is_blocked(db, phone, raw_name, row[0] if row else "")
+    if blocked:
+        return render_template("index.html", signin_error=BLOCKED_MSG, **ctx), 403
     if row:
-        if row[1] != key_of(raw_name):
+        listed, _ = match_roster(raw_name, [row[0]])
+        if row[1] != key_of(raw_name) and not listed:
             return render_template(
-                "index.html", signin_error="That phone number is already registered under a different name. "
+                "index.html", signin_error="That phone number or email is already registered under a different name. "
                 "Use the name you signed up with.", **ctx), 403
         name = row[0]
     else:
-        name, nerr = validate_name(raw_name)
-        if nerr:
-            return render_template("index.html", signin_error=nerr, **ctx), 400
+        if not roster:
+            return render_template("index.html", signin_error="Sign-ups are closed right now. Please ask Jacky.", **ctx), 403
+        name, why = match_roster(raw_name, roster)
+        if not name:
+            msg = ("That spelling fits more than one name on the class list. Type your full name exactly."
+                   if why == "ambiguous" else
+                   "Your name isn't on the class list, so you can't make an account. Check the spelling, "
+                   "or ask Jacky to add you.")
+            return render_template("index.html", signin_error=msg, **ctx), 403
+        with DB() as db:
+            if is_blocked(db, phone, name):
+                return render_template("index.html", signin_error=BLOCKED_MSG, **ctx), 403
+            taken = db.q("SELECT 1 FROM accounts WHERE name_key=? AND phone<>?", (key_of(name), phone)).fetchone()
+        if taken:
+            return render_template("index.html", signin_error=f"{name} already has an account with a different "
+                                   "phone number or email. Use that one, or ask Jacky to reset it.", **ctx), 403
     if not VERIFY_ON:
         _finish_signin(phone, name)
         return redirect(url_for("index"))
@@ -624,6 +704,20 @@ def favicon():
 
 
 
+@app.get("/schedule.pdf")
+def schedule_pdf():
+    if not (current_account() or session.get("admin")):
+        abort(403)
+    with DB() as db:
+        data = get_setting(db, "schedule_pdf")
+    if not data:
+        abort(404)
+    resp = Response(base64.b64decode(data), mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = 'inline; filename="schedule.pdf"'
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
 @app.post("/order")
 def order():
     check_csrf()
@@ -631,25 +725,38 @@ def order():
     if not acct:
         return render_template("index.html", signin_error="Please create an account or sign in first."), 401
     other = norm(request.form.get("other", ""))
+    pickup = norm(request.form.get("pickup", ""))
+    ctx = dict(other=other, pickup=pickup)
     candy = other or DEFAULT_CANDY
     color = request.form.get("color", "Any")
     color = "" if other else (color if color in COLORS else "Any")
     label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
     if len(candy) > 40:
-        return render_template("index.html", other=other, error="Candy name is too long (max 40 characters)."), 400
+        return render_template("index.html", error="Candy name is too long (max 40 characters).", **ctx), 400
+    if not pickup:
+        return render_template("index.html", error="Please say where to collect your candy (lunch, a break, or a class with Jacky).", **ctx), 400
+    if len(pickup) > 80:
+        return render_template("index.html", error="Where to collect is too long (max 80 characters).", **ctx), 400
     if rate_limited("order", 15, 60):
-        return render_template("index.html", other=other, error="Slow down a little and try again in a minute."), 429
+        return render_template("index.html", error="Slow down a little and try again in a minute.", **ctx), 429
 
     day, phone, name = today(), acct["phone"], acct["name"]
     with _write_lock, DB() as db:
+        if is_blocked(db, phone, name):
+            return render_template("index.html", error=BLOCKED_MSG, **ctx), 403
+        out = out_of_stock(db)
+        if color and color != "Any" and color in out:
+            return render_template("index.html", error=f"Sorry, {color} Jolly Ranchers are out of stock. Pick another color.", **ctx), 409
+        if color == "Any" and all(c in out for c in COLORS if c != "Any"):
+            return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
         used = db.q("SELECT COUNT(*) FROM orders WHERE phone=? AND day=?", (phone, day)).fetchone()[0]
         limit = limit_for(db, phone)
         if used >= limit:
             return render_template(
-                "index.html", other=other,
-                error=f"Sorry {name}, you've already ordered your Jolly Rancher for today. Come back tomorrow!"), 429
-        db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at) VALUES (?,?,?,?,?,?,?)",
-             (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds")))
+                "index.html", error=f"Sorry {name}, you've already ordered your Jolly Rancher for today. Come back tomorrow!",
+                **ctx), 429
+        db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
+             (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
     return render_template("index.html", success=name, candy=label)
 
 
@@ -698,7 +805,7 @@ def _hidden(status, fulfilled_at):
 def load_admin_data():
     day = today()
     with DB() as db:
-        rows = db.q("SELECT id, name, created_at, status, day, candy, color, phone, fulfilled_at "
+        rows = db.q("SELECT id, name, created_at, status, day, candy, color, phone, fulfilled_at, pickup "
                     "FROM orders ORDER BY id DESC LIMIT 500").fetchall()
         allow = db.q("""SELECT a.name_key, a.display_name, a.daily_limit,
                         (SELECT COUNT(*) FROM orders o WHERE o.day=? AND
@@ -708,27 +815,35 @@ def load_admin_data():
                         (SELECT COUNT(*) FROM orders o WHERE o.phone=c.phone AND o.day=?)
                         FROM accounts c ORDER BY c.created_at DESC LIMIT 500""", (day,)).fetchall()
         dl = default_limit(db)
+        out, blocks = out_of_stock(db), blocklist(db)
+        roster_n, has_pdf = len(roster_list(db)), bool(get_setting(db, "schedule_pdf"))
+        blocked_accts = {r[0] for r in accts if is_blocked(db, r[0], r[1])}
         today_count = db.q("SELECT COUNT(*) FROM orders WHERE day=?", (day,)).fetchone()[0]
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
-        "backup": backup_text(),
+        "backup": backup_text(), "roster_n": roster_n, "has_pdf": has_pdf,
+        "stock": [dict(color=c, out=c in out) for c in COLORS if c != "Any"],
+        "blocks": [dict(i=i, type=b["t"], label=b["label"]) for i, b in enumerate(blocks)],
         "verify": ("Phone check: texted codes ON (%d of %d texts used today)" % (
                        _sms_budget["n"] if _sms_budget["day"] == day else 0, SMS_DAILY_CAP)) if VERIFY_ON
                   else "Phone check: OFF. Only the number's format is checked. Add the Twilio settings to text a code.",
         "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5], color=r[6],
-                        phone=fmt_phone(r[7]), fulfilled_at=r[8])
+                        phone=fmt_phone(r[7]), fulfilled_at=r[8], pickup=r[9])
                    for r in rows if not _hidden(r[3], r[8])],
         "allowances": [dict(key=r[0], name=r[1], limit=r[2], used=r[3],
                             phone=fmt_phone(r[0]) if (r[0].isdigit() or r[0].startswith("+")) else "")
                        for r in allow],
-        "accounts": [dict(phone=r[0], phone_fmt=fmt_phone(r[0]), name=r[1], created_at=r[2], today=r[3]) for r in accts],
+        "accounts": [dict(phone=r[0], phone_fmt=fmt_phone(r[0]), name=r[1], created_at=r[2], today=r[3],
+                          blocked=r[0] in blocked_accts) for r in accts],
     }
 
 
 @app.get("/admin")
 @admin_required
 def admin():
-    return render_template("admin.html", **load_admin_data())
+    with DB() as db:
+        roster_text = get_setting(db, "roster")
+    return render_template("admin.html", roster_text=roster_text, **load_admin_data())
 
 
 @app.get("/admin/data")
@@ -740,8 +855,8 @@ def admin_data():
 def resolve_person(db, text):
     """Admin typed a name or a phone number. Returns (limit_key, display_name, error)."""
     text = norm(text)
-    if len(re.sub(r"\D", "", text)) >= 7 or text.startswith("+"):
-        phone, err = clean_phone(text)
+    if "@" in text or len(re.sub(r"\D", "", text)) >= 7 or text.startswith("+"):
+        phone, err = clean_contact(text, strict=False)
         if err:
             return None, None, err
         row = db.q("SELECT name FROM accounts WHERE phone=?", (phone,)).fetchone()
@@ -750,7 +865,7 @@ def resolve_person(db, text):
     if len(rows) == 1:
         return rows[0][0], rows[0][1], None
     if len(rows) > 1:
-        return None, None, f"More than one account is named {text}. Enter the phone number instead."
+        return None, None, f"More than one account is named {text}. Enter their phone number or email instead."
     return None, None, f"No account named {text}. Enter their phone number instead."
 
 
@@ -781,7 +896,7 @@ def admin_set_limit():
 def admin_add_account():
     """Owner adds an account by hand (skips the real-name checks, e.g. for names the checks reject)."""
     name = norm(request.form.get("name", ""))
-    phone, err = clean_phone(request.form.get("phone", ""))
+    phone, err = clean_contact(request.form.get("phone", ""), strict=False)
     if err or not (1 < len(name) <= 40):
         flash(err or "Enter a name (2 to 40 characters).", "err")
         return redirect(url_for("admin"))
@@ -824,6 +939,97 @@ def admin_default():
         db.q("""INSERT INTO settings (key, value) VALUES ('default_limit', ?)
                 ON CONFLICT (key) DO UPDATE SET value=excluded.value""", (str(v),))
     flash(f"Default daily limit set to {v}.", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/roster")
+@admin_required
+def admin_roster():
+    text = request.form.get("roster", "")
+    names = parse_roster(text)
+    if len(text) > 100_000:
+        flash("That list is too long.", "err")
+        return redirect(url_for("admin"))
+    with _write_lock, DB() as db:
+        put_setting(db, "roster", "\n".join(names))
+    flash(f"Class list saved: {len(names)} names. Only these people can create accounts "
+          "(existing accounts keep working).", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/stock")
+@admin_required
+def admin_stock():
+    color = request.form.get("color", "")
+    if color not in COLORS or color == "Any":
+        abort(400)
+    make_out = request.form.get("out") == "1"
+    with _write_lock, DB() as db:
+        cur = set(out_of_stock(db))
+        (cur.add if make_out else cur.discard)(color)
+        put_setting(db, "out_of_stock", ",".join(c for c in COLORS if c in cur))
+    flash(f"{color} is now {'OUT OF STOCK' if make_out else 'back in stock'}.", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/block")
+@admin_required
+def admin_block():
+    """Block a name, phone number or email (the Block button on an account sends the person's number AND name)."""
+    entries = []
+    for w in request.form.getlist("who"):
+        if norm(w):
+            e, err = block_entry(w)
+            if err:
+                flash(err, "err")
+                return redirect(url_for("admin"))
+            entries.append(e)
+    if not entries:
+        flash("Enter a name, phone number or email to block.", "err")
+        return redirect(url_for("admin"))
+    with _write_lock, DB() as db:
+        lst = blocklist(db)
+        for entry in entries:
+            lst = [b for b in lst if not (b["t"] == entry["t"] and b["v"] == entry["v"])] + [entry]
+        put_setting(db, "blocklist", json.dumps(lst))
+    flash("Blocked " + ", ".join(e["label"] for e in entries) + ": they can't sign up, sign in or order.", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/unblock")
+@admin_required
+def admin_unblock():
+    try:
+        i = int(request.form.get("i", ""))
+    except ValueError:
+        abort(400)
+    with _write_lock, DB() as db:
+        lst = blocklist(db)
+        if 0 <= i < len(lst):
+            gone = lst.pop(i)
+            put_setting(db, "blocklist", json.dumps(lst))
+            flash(f"Unblocked {gone['label']}.", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/schedule")
+@admin_required
+def admin_schedule():
+    if request.form.get("remove") == "1":
+        with _write_lock, DB() as db:
+            db.q("DELETE FROM settings WHERE key='schedule_pdf'")
+        flash("Schedule PDF removed.", "ok")
+        return redirect(url_for("admin"))
+    f = request.files.get("pdf")
+    data = f.read(MAX_PDF + 1) if f else b""
+    if not data.startswith(b"%PDF-"):
+        flash("Choose a PDF file.", "err")
+    elif len(data) > MAX_PDF:
+        flash(f"That PDF is too big (max {MAX_PDF // 1000} KB).", "err")
+    else:
+        with _write_lock, DB() as db:
+            put_setting(db, "schedule_pdf", base64.b64encode(data).decode())
+        flash("Schedule PDF saved. Signed-in students can now open it from the order form.", "ok")
     return redirect(url_for("admin"))
 
 

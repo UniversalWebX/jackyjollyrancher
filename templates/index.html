@@ -6,9 +6,8 @@
   <p class="muted">One per person, per day.</p>
 
   {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!</div>{% endif %}
-  {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
-
-  {% if signin_error %}<div class="msg err">{{ signin_error }}</div>{% endif %}
+  {% set popup = error or signin_error %}
+  {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
   {% if pending_phone %}
   <form class="card" id="verifyForm" method="post" action="/verify" style="text-align:left">
@@ -28,13 +27,13 @@
   <form class="card" id="signinForm" method="post" action="/account" style="text-align:left">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <h2>Create an account to order</h2>
-    <p class="muted" style="margin:0 0 12px">Use your real first and last name and your phone number. Come back any time with the same two to sign in.{% if verify_on %} We'll text you a code to confirm your number.{% endif %}</p>
-    <label for="name">Your first and last name</label>
+    <p class="muted" style="margin:0 0 12px">Only people on Jacky's class list can sign up. Use your real name and your {% if verify_on %}phone number{% else %}phone number or email{% endif %}. Come back any time with the same two to sign in.{% if verify_on %} We'll text you a code to confirm your number.{% endif %}</p>
+    <label for="name">Your full name</label>
     <input id="name" name="name" type="text" maxlength="40" required autocomplete="name"
            value="{{ name or '' }}" placeholder="e.g. Aengus Johnson">
-    <div style="margin-top:14px"><label for="phone">Phone number</label></div>
-    <input id="phone" name="phone" type="tel" maxlength="20" required autocomplete="tel"
-           value="{{ phone or '' }}" placeholder="e.g. 604 682 0000">
+    <div style="margin-top:14px"><label for="phone">{% if verify_on %}Phone number{% else %}Phone number or email{% endif %}</label></div>
+    <input id="phone" name="phone" type="{{ 'tel' if verify_on else 'text' }}" maxlength="80" required autocomplete="{{ 'tel' if verify_on else 'email' }}"
+           value="{{ phone or '' }}" placeholder="{{ 'e.g. 604 682 0000' if verify_on else 'e.g. 604 682 0000 or you@email.com' }}">
     <button type="submit" class="primary full">Create account / sign in</button>
     <p class="muted" style="margin:8px 0 0;text-align:center">Press the button to continue. Enter in a text box won't submit.</p>
   </form>
@@ -55,19 +54,26 @@
       <label>Color</label>
       <div class="swatches" role="radiogroup" aria-label="Jolly Rancher color">
         {% for c in colors %}
-        <button type="button" class="swatch {{ 'any' if c == 'Any' else '' }}{{ ' selected' if c == 'Any' else '' }}"
-                data-color="{{ c }}" role="radio" aria-checked="{{ 'true' if c == 'Any' else 'false' }}"
-                aria-label="{{ c if c != 'Any' else 'Any color' }}" title="{{ c if c != 'Any' else 'Any color' }}"
+        {% set gone = (c in out) or (c == 'Any' and all_out) %}
+        <button type="button" class="swatch {{ 'any' if c == 'Any' else '' }}{{ ' selected' if c == 'Any' and not gone else '' }}{{ ' gone' if gone else '' }}"
+                data-color="{{ c }}" role="radio" aria-checked="{{ 'true' if c == 'Any' and not gone else 'false' }}"
+                {% if gone %}disabled{% endif %}
+                aria-label="{{ (c if c != 'Any' else 'Any color') ~ (' (out of stock)' if gone else '') }}" title="{{ (c if c != 'Any' else 'Any color') ~ (' - out of stock' if gone else '') }}"
                 {% if c != 'Any' %}style="background:{{ {'Blue':'#2b7de9','Red':'#e5262b','Green':'#2fb344','Purple':'#8b4fd8','Pink':'#f472b6'}[c] }}"{% endif %}></button>
         {% endfor %}
       </div>
-      <p class="muted" id="colorName" style="margin:4px 0 0">Any color</p>
+      <p class="muted" id="colorName" style="margin:4px 0 0">{{ 'Any color' if not all_out else 'All colors are out of stock' }}</p>
+      {% if out %}<p class="muted" style="margin:2px 0 0"><strong>Out of stock:</strong> {{ out|join(', ') }}</p>{% endif %}
     </div>
-    <input type="hidden" name="color" id="color" value="Any">
+    <input type="hidden" name="color" id="color" value="{{ 'Any' if not all_out else '' }}">
 
     <input id="other" name="other" type="text" maxlength="40" value="{{ other or '' }}"
            placeholder="Or type a different candy" style="margin-top:16px">
     <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher.</p>
+    <div style="margin-top:18px"><label for="pickup">Where to collect candy</label></div>
+    <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
+    <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>
+    {% if has_pdf %}<button type="button" id="schedBtn">View Jacky's schedule</button>{% endif %}
     <button type="submit" class="primary full">Submit order</button>
     <p class="muted" style="margin:8px 0 0;text-align:center">Press the button to order. Enter in a text box won't submit.</p>
   </form>
@@ -88,7 +94,40 @@
   </div>
 </dialog>
 
+<dialog id="errDialog">
+  <h2>Can't do that</h2>
+  <p id="errText" style="margin:8px 0 14px"></p>
+  <button type="button" class="primary" id="errClose">OK</button>
+</dialog>
+
+{% if has_pdf %}
+<dialog id="schedDialog" style="max-width:760px">
+  <h2>Jacky's schedule</h2>
+  <iframe src="about:blank" data-src="/schedule.pdf" title="Jacky's schedule" style="width:100%;height:60vh;border:1px solid var(--line);border-radius:8px;margin:8px 0"></iframe>
+  <div class="row" style="justify-content:center">
+    <a class="btn" href="/schedule.pdf" target="_blank" rel="noopener">Open in new tab</a>
+    <button type="button" id="schedClose">Close</button>
+  </div>
+</dialog>
+{% endif %}
+
 <script>
+{% if popup %}
+{
+  const d = document.getElementById('errDialog');
+  document.getElementById('errText').textContent = {{ popup|tojson }};
+  document.getElementById('errClose').addEventListener('click', () => d.close());
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+  d.showModal();
+}
+{% endif %}
+const schedBtn = document.getElementById('schedBtn');
+if (schedBtn) {
+  const sd = document.getElementById('schedDialog'), fr = sd.querySelector('iframe');
+  schedBtn.addEventListener('click', () => { if (fr.getAttribute('src') === 'about:blank') fr.src = fr.dataset.src; sd.showModal(); });
+  document.getElementById('schedClose').addEventListener('click', () => sd.close());
+  sd.addEventListener('click', e => { if (e.target === sd) sd.close(); });
+}
 const jr = document.getElementById('jr'), other = document.getElementById('other');
 if (jr) {
   const colorBox = document.getElementById('colorBox'), colorInput = document.getElementById('color');
@@ -102,7 +141,10 @@ if (jr) {
     colorInput.value = c; colorName.textContent = c === 'Any' ? 'Any color' : c;
     swatches.forEach(b => { const on = b.dataset.color === c; b.classList.toggle('selected', on); b.setAttribute('aria-checked', on); });
   };
-  swatches.forEach(b => b.addEventListener('click', () => pick(b.dataset.color)));
+  swatches.forEach(b => b.addEventListener('click', () => { if (!b.disabled) pick(b.dataset.color); }));
+  const firstOk = swatches.find(b => !b.disabled);
+  if (firstOk) { if (colorInput.value !== firstOk.dataset.color) pick(firstOk.dataset.color); }
+  else { jr.disabled = true; }
   jr.addEventListener('click', () => { other.value = ''; sync(); });
   other.addEventListener('input', sync);
   sync();

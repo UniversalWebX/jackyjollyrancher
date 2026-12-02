@@ -52,8 +52,12 @@
   .swatch.any{background:conic-gradient(#3b82f6,#ef4444,#22c55e,#a855f7,#f97316,#ec4899,#3b82f6)}
   .swatch.selected{box-shadow:0 0 0 3px var(--ink)}
   .swatch:hover{transform:scale(1.07)}
+  .swatch.gone{opacity:.35;cursor:not-allowed;}
+  .swatch.gone::after{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:3px;background:#444;transform:rotate(45deg);border-radius:2px}
+  .swatch.gone:hover{transform:none}
+  button:disabled{opacity:.5;cursor:not-allowed}
   .tools{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:6px}
-  dialog{border:0;border-radius:16px;padding:22px;max-width:340px;width:90%;text-align:center;box-shadow:0 20px 60px rgba(20,30,50,.3)}
+  dialog{border:0;border-radius:16px;padding:22px;max-width:420px;width:90%;text-align:center;box-shadow:0 20px 60px rgba(20,30,50,.3)}
   dialog::backdrop{background:rgba(20,30,50,.45)}
   dialog img{width:100%;height:auto;display:block;margin:10px 0}
   a.btn{display:inline-block;text-decoration:none;border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 16px;font-size:.95rem;font-weight:600;border-radius:10px}
