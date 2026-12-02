@@ -110,11 +110,13 @@ GH_BRANCH = os.environ.get("GITHUB_BRANCH", "jolly-data")
 GH_PATH = os.environ.get("GITHUB_DATA_PATH", "jolly-data.json")
 GH_API = os.environ.get("GITHUB_API", "https://api.github.com")
 GH_ON = bool(GH_TOKEN and GH_REPO)
+GH_POLL = max(10, int(os.environ.get("GITHUB_POLL_SECONDS", "30")))
 
-backup_state = {"enabled": GH_ON, "ready": False, "last_ok": None, "error": None}
+backup_state = {"enabled": GH_ON, "ready": False, "last_ok": None, "last_loaded": None, "error": None, "load_error": None}
 _dirty = threading.Event()
 _last_pushed_hash = None
-_push_lock = threading.Lock()
+_last_sha = None
+_push_lock = threading.RLock()
 
 
 def _gh(method, path, body=None):
@@ -175,8 +177,21 @@ def snapshot():
         }
 
 
-def restore(data):
+def _valid(data):
+    try:
+        return (isinstance(data, dict)
+                and all(len(r) == 7 for r in data.get("orders", []))
+                and all(len(r) == 3 for r in data.get("allowances", []))
+                and all(len(r) == 2 for r in data.get("settings", [])))
+    except TypeError:
+        return False
+
+
+def replace_all(data):
+    """Replace the whole database with the contents of the backup file (all-or-nothing)."""
     with _write_lock, DB() as db:
+        for t in ("orders", "allowances", "settings"):
+            db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
             db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status) VALUES (?,?,?,?,?,?,?)", r)
         for r in data.get("allowances", []):
@@ -187,28 +202,58 @@ def restore(data):
             db.q("SELECT setval(pg_get_serial_sequence('orders','id'), COALESCE((SELECT MAX(id) FROM orders),0)+1, false)")
 
 
-def _db_is_empty():
-    with DB() as db:
-        return all(db.q(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0
-                   for t in ("orders", "allowances", "settings"))
+def _hash(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def _load_remote(data, sha):
+    global _last_pushed_hash, _last_sha
+    if not _valid(data):
+        raise RuntimeError("jolly-data.json on GitHub isn't in the expected format; ignored (nothing was changed).")
+    replace_all(data)
+    _last_pushed_hash, _last_sha = _hash(data), sha
+    backup_state["last_loaded"] = datetime.now(TZ).isoformat(timespec="seconds")
 
 
 def _prepare():
-    """Make sure the branch exists and restore into an empty database. Never overwrites remote data
-    until this has succeeded, so a failed start can't wipe the backup."""
-    global _last_pushed_hash
-    _ensure_branch()
-    data, _ = _fetch_remote()
-    if data is not None:
-        _last_pushed_hash = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-        if _db_is_empty():
-            restore(data)
-    backup_state["ready"] = True
-    backup_state["error"] = None
+    """Make sure the branch exists, then load the GitHub copy into the database. GitHub is the source of
+    truth. Nothing is ever pushed before this has succeeded, so a failed start can't wipe the backup."""
+    global _last_sha
+    with _push_lock:
+        _ensure_branch()
+        data, sha = _fetch_remote()
+        if data is not None:
+            _load_remote(data, sha)
+        backup_state["ready"] = True
+        backup_state["error"] = None
+
+
+def check_remote():
+    """Pick up changes made directly to the file on GitHub (e.g. you edited it by hand)."""
+    with _push_lock:
+        if not backup_state["ready"] or _dirty.is_set():
+            return                      # unsaved local changes win; they get pushed first
+        data, sha = _fetch_remote()
+        if data is None or sha == _last_sha:
+            backup_state["load_error"] = None
+            return
+        if _dirty.is_set():
+            return
+        _load_remote(data, sha)
+        backup_state["load_error"] = None
+
+
+def _poll_worker():
+    while True:
+        time.sleep(GH_POLL)
+        try:
+            check_remote()
+        except Exception as e:
+            backup_state["load_error"] = str(e)
 
 
 def push_now():
-    global _last_pushed_hash
+    global _last_pushed_hash, _last_sha
     with _push_lock:
         if not backup_state["ready"]:
             _prepare()
@@ -224,9 +269,10 @@ def push_now():
                     "branch": GH_BRANCH}
             if sha:
                 body["sha"] = sha
-            code, _ = _gh("PUT", f"/contents/{GH_PATH}", body)
+            code, res = _gh("PUT", f"/contents/{GH_PATH}", body)
             if code in (200, 201):
                 _last_pushed_hash = h
+                _last_sha = ((res or {}).get("content") or {}).get("sha")
                 backup_state["last_ok"] = datetime.now(TZ).isoformat(timespec="seconds")
                 backup_state["error"] = None
                 return
@@ -240,9 +286,10 @@ def _backup_worker():
     while True:
         _dirty.wait()
         time.sleep(3)            # batch rapid changes into one commit
-        _dirty.clear()
         try:
-            push_now()
+            with _push_lock:
+                _dirty.clear()
+                push_now()
         except Exception as e:
             backup_state["error"] = str(e)
             time.sleep(30)
@@ -263,6 +310,7 @@ if GH_ON:
     except Exception as e:                      # start anyway; worker keeps retrying before it ever writes
         backup_state["error"] = str(e)
     threading.Thread(target=_backup_worker, daemon=True).start()
+    threading.Thread(target=_poll_worker, daemon=True).start()
     atexit.register(_flush_at_exit)
     _dirty.set()   # always save once at startup (skipped if identical), so data already in the DB gets backed up
 
@@ -278,11 +326,17 @@ def _mark_dirty(resp):
 def backup_text():
     if not GH_ON:
         return "Backup: off (set GITHUB_TOKEN and GITHUB_REPO to keep data across restarts)"
-    if backup_state["error"]:
-        return "Backup problem: " + backup_state["error"]
+    if backup_state["error"] or backup_state["load_error"]:
+        return "Backup problem: " + (backup_state["error"] or backup_state["load_error"])
+    if not backup_state["ready"]:
+        return "Backup: connecting..."
+    t = lambda v: v.replace("T", " ")
+    parts = ["Backup: connected to GitHub"]
     if backup_state["last_ok"]:
-        return "Backup: saved to GitHub at " + backup_state["last_ok"]
-    return "Backup: on, nothing to save yet" if backup_state["ready"] else "Backup: connecting..."
+        parts.append("last saved " + t(backup_state["last_ok"]))
+    if backup_state["last_loaded"]:
+        parts.append("last loaded from GitHub " + t(backup_state["last_loaded"]))
+    return ", ".join(parts)
 
 
 # ---------- helpers ----------
