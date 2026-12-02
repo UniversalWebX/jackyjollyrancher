@@ -8,7 +8,7 @@
   {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!</div>{% endif %}
   {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
 
-  <form class="card" method="post" action="/order" style="text-align:left">
+  <form class="card" id="orderForm" method="post" action="/order" style="text-align:left">
     <label for="name">Your first and last name</label>
     <input id="name" name="name" type="text" maxlength="40" required autocomplete="name"
            value="{{ name or '' }}" placeholder="e.g. Aengus Johnson">
@@ -23,7 +23,7 @@
         <button type="button" class="swatch {{ 'any' if c == 'Any' else '' }}{{ ' selected' if c == 'Any' else '' }}"
                 data-color="{{ c }}" role="radio" aria-checked="{{ 'true' if c == 'Any' else 'false' }}"
                 aria-label="{{ c if c != 'Any' else 'Any color' }}" title="{{ c if c != 'Any' else 'Any color' }}"
-                {% if c != 'Any' %}style="background:{{ {'Blue':'#2b7de9','Red':'#e5262b','Green':'#2fb344','Purple':'#8b4fd8','Orange':'#f58a1f','Pink':'#f472b6'}[c] }}"{% endif %}></button>
+                {% if c != 'Any' %}style="background:{{ {'Blue':'#2b7de9','Red':'#e5262b','Green':'#2fb344','Purple':'#8b4fd8','Pink':'#f472b6'}[c] }}"{% endif %}></button>
         {% endfor %}
       </div>
       <p class="muted" id="colorName" style="margin:4px 0 0">Any color</p>
@@ -33,7 +33,8 @@
     <input id="other" name="other" type="text" maxlength="40" value="{{ other or '' }}"
            placeholder="Or type a different candy" style="margin-top:16px">
     <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher.</p>
-    <button type="submit" class="primary full">Place order</button>
+    <button type="submit" class="primary full">Submit order</button>
+    <p class="muted" style="margin:8px 0 0;text-align:center">Press the button to order. Enter in a text box won't submit.</p>
   </form>
 
   <div class="tools">
@@ -68,6 +69,11 @@ swatches.forEach(b => b.addEventListener('click', () => pick(b.dataset.color)));
 jr.addEventListener('click', () => { other.value = ''; sync(); });
 other.addEventListener('input', sync);
 sync();
+
+// Enter inside a text box must not place the order; only the Submit button does.
+document.getElementById('orderForm').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+});
 
 const dlg = document.getElementById('qrDialog');
 document.getElementById('qrBtn').addEventListener('click', () => dlg.showModal());

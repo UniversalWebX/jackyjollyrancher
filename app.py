@@ -42,7 +42,7 @@ if USE_PG:
 
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
-COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Orange", "Pink"]
+COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
 SITE_URL = os.environ.get("SITE_URL", "").strip()   # optional: force the address used in the QR code
 
 
