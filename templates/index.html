@@ -10,11 +10,25 @@
 
   {% if signin_error %}<div class="msg err">{{ signin_error }}</div>{% endif %}
 
-  {% if not account %}
+  {% if pending_phone %}
+  <form class="card" id="verifyForm" method="post" action="/verify" style="text-align:left">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <h2>Enter your code</h2>
+    <p class="muted" style="margin:0 0 12px">We texted a code to <strong>{{ pending_phone }}</strong>. It can take a minute to arrive.</p>
+    <label for="code">Code from the text</label>
+    <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required autofocus placeholder="123456">
+    <button type="submit" class="primary full">Verify</button>
+    <p class="muted" style="margin:8px 0 0;text-align:center">Press the button to continue.</p>
+  </form>
+  <form method="post" action="/verify/cancel" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button class="sm">Use a different number</button>
+  </form>
+  {% elif not account %}
   <form class="card" id="signinForm" method="post" action="/account" style="text-align:left">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <h2>Create an account to order</h2>
-    <p class="muted" style="margin:0 0 12px">Use your real first and last name and your phone number. Come back any time with the same two to sign in.</p>
+    <p class="muted" style="margin:0 0 12px">Use your real first and last name and your phone number. Come back any time with the same two to sign in.{% if verify_on %} We'll text you a code to confirm your number.{% endif %}</p>
     <label for="name">Your first and last name</label>
     <input id="name" name="name" type="text" maxlength="40" required autocomplete="name"
            value="{{ name or '' }}" placeholder="e.g. Aengus Johnson">
@@ -95,7 +109,7 @@ if (jr) {
 }
 
 // Enter inside a text box must not submit; only the button does.
-['orderForm', 'signinForm'].forEach(id => {
+['orderForm', 'signinForm', 'verifyForm'].forEach(id => {
   const f = document.getElementById(id);
   if (f) f.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
 });
