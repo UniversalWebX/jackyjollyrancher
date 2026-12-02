@@ -691,11 +691,12 @@ def verify_cancel():
     return redirect(url_for("index"))
 
 
-@app.post("/signout")
+@app.route("/signout", methods=["GET", "POST"])
 def signout():
-    check_csrf()
+    """Always ends up back on the main page (even if opened as a plain link or the form token was stale)."""
     session.pop("acct", None)
-    return redirect(url_for("index"))
+    session.pop("pending", None)
+    return redirect("/")
 
 
 @app.get("/favicon.ico")
