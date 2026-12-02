@@ -9,7 +9,7 @@
   {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
 
   <form class="card" method="post" action="/order" style="text-align:left">
-    <label for="name">Your name</label>
+    <label for="name">Your first and last name</label>
     <input id="name" name="name" type="text" maxlength="40" required autocomplete="name"
            value="{{ name or '' }}" placeholder="e.g. Aengus Johnson">
 
