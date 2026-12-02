@@ -19,6 +19,10 @@ services:
         generateValue: true
       - key: ADMIN_PASSWORD
         sync: false        # Render asks you for this when you create the Blueprint
+      - key: GITHUB_TOKEN   # fine-grained token, Contents read/write on the PRIVATE data repo
+        sync: false
+      - key: GITHUB_REPO    # e.g. YourName/jolly-data (a private repo, NOT this public one)
+        sync: false
       - key: TIMEZONE
         value: America/Vancouver
 
