@@ -264,8 +264,7 @@ if GH_ON:
         backup_state["error"] = str(e)
     threading.Thread(target=_backup_worker, daemon=True).start()
     atexit.register(_flush_at_exit)
-    if not backup_state["ready"]:
-        _dirty.set()
+    _dirty.set()   # always save once at startup (skipped if identical), so data already in the DB gets backed up
 
 
 @app.after_request
