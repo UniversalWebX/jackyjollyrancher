@@ -1,10 +1,16 @@
+import atexit
+import base64
+import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
 import sqlite3
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from functools import wraps
 from zoneinfo import ZoneInfo
@@ -93,6 +99,191 @@ def init_db():
 
 
 init_db()
+
+
+# ---------- GitHub backup (survives restarts / free-plan sleep / expired databases) ----------
+# Every change is saved as one JSON file on a branch of a PRIVATE GitHub repo using a token.
+# On startup, if the database is empty, the data is restored from that file.
+GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+GH_REPO = os.environ.get("GITHUB_REPO", "")          # e.g. "YourName/jolly-data" (use a PRIVATE repo)
+GH_BRANCH = os.environ.get("GITHUB_BRANCH", "jolly-data")
+GH_PATH = os.environ.get("GITHUB_DATA_PATH", "jolly-data.json")
+GH_API = os.environ.get("GITHUB_API", "https://api.github.com")
+GH_ON = bool(GH_TOKEN and GH_REPO)
+
+backup_state = {"enabled": GH_ON, "ready": False, "last_ok": None, "error": None}
+_dirty = threading.Event()
+_last_pushed_hash = None
+_push_lock = threading.Lock()
+
+
+def _gh(method, path, body=None):
+    req = urllib.request.Request(
+        f"{GH_API}/repos/{GH_REPO}{path}", method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {GH_TOKEN}", "Accept": "application/vnd.github+json",
+                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "jolly-orders",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw else None)
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            return e.code, json.loads(raw)
+        except Exception:
+            return e.code, None
+
+
+def _ensure_branch():
+    code, _ = _gh("GET", f"/branches/{GH_BRANCH}")
+    if code == 200:
+        return
+    if code != 404:
+        raise RuntimeError(f"GitHub branch check failed ({code}). Check GITHUB_TOKEN / GITHUB_REPO.")
+    code, repo = _gh("GET", "")
+    if code != 200:
+        raise RuntimeError(f"Cannot read repo {GH_REPO} ({code}). Token needs Contents read/write on it.")
+    code, ref = _gh("GET", f"/git/ref/heads/{repo['default_branch']}")
+    if code != 200:
+        raise RuntimeError(f"Repo has no commits yet ({code}). Add a README to it first.")
+    code, _ = _gh("POST", "/git/refs", {"ref": f"refs/heads/{GH_BRANCH}", "sha": ref["object"]["sha"]})
+    if code not in (200, 201):
+        raise RuntimeError(f"Could not create branch {GH_BRANCH} ({code}).")
+
+
+def _fetch_remote():
+    """Returns (data_dict_or_None, sha_or_None)."""
+    code, js = _gh("GET", f"/contents/{GH_PATH}?ref={GH_BRANCH}")
+    if code == 404:
+        return None, None
+    if code != 200:
+        raise RuntimeError(f"Could not read backup file ({code}).")
+    return json.loads(base64.b64decode(js["content"])), js["sha"]
+
+
+def snapshot():
+    with DB() as db:
+        return {
+            "version": 1,
+            "orders": [list(r) for r in db.q(
+                "SELECT id, name, name_key, candy, day, created_at, status FROM orders ORDER BY id").fetchall()],
+            "allowances": [list(r) for r in db.q(
+                "SELECT name_key, display_name, daily_limit FROM allowances ORDER BY name_key").fetchall()],
+            "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
+        }
+
+
+def restore(data):
+    with _write_lock, DB() as db:
+        for r in data.get("orders", []):
+            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status) VALUES (?,?,?,?,?,?,?)", r)
+        for r in data.get("allowances", []):
+            db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", r)
+        for r in data.get("settings", []):
+            db.q("INSERT INTO settings (key, value) VALUES (?,?)", r)
+        if USE_PG:
+            db.q("SELECT setval(pg_get_serial_sequence('orders','id'), COALESCE((SELECT MAX(id) FROM orders),0)+1, false)")
+
+
+def _db_is_empty():
+    with DB() as db:
+        return all(db.q(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0
+                   for t in ("orders", "allowances", "settings"))
+
+
+def _prepare():
+    """Make sure the branch exists and restore into an empty database. Never overwrites remote data
+    until this has succeeded, so a failed start can't wipe the backup."""
+    global _last_pushed_hash
+    _ensure_branch()
+    data, _ = _fetch_remote()
+    if data is not None:
+        _last_pushed_hash = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+        if _db_is_empty():
+            restore(data)
+    backup_state["ready"] = True
+    backup_state["error"] = None
+
+
+def push_now():
+    global _last_pushed_hash
+    with _push_lock:
+        if not backup_state["ready"]:
+            _prepare()
+        snap = snapshot()
+        text = json.dumps(snap, sort_keys=True)
+        h = hashlib.sha256(text.encode()).hexdigest()
+        if h == _last_pushed_hash:
+            return
+        for attempt in range(3):
+            _, sha = _fetch_remote()
+            body = {"message": "Save data " + datetime.now(TZ).isoformat(timespec="seconds"),
+                    "content": base64.b64encode(json.dumps(snap, indent=1, sort_keys=True).encode()).decode(),
+                    "branch": GH_BRANCH}
+            if sha:
+                body["sha"] = sha
+            code, _ = _gh("PUT", f"/contents/{GH_PATH}", body)
+            if code in (200, 201):
+                _last_pushed_hash = h
+                backup_state["last_ok"] = datetime.now(TZ).isoformat(timespec="seconds")
+                backup_state["error"] = None
+                return
+            if code not in (409, 422):
+                break
+            time.sleep(1)
+        raise RuntimeError(f"Saving backup failed ({code}).")
+
+
+def _backup_worker():
+    while True:
+        _dirty.wait()
+        time.sleep(3)            # batch rapid changes into one commit
+        _dirty.clear()
+        try:
+            push_now()
+        except Exception as e:
+            backup_state["error"] = str(e)
+            time.sleep(30)
+            _dirty.set()          # try again
+
+
+def _flush_at_exit():
+    if GH_ON and _dirty.is_set():
+        try:
+            push_now()
+        except Exception:
+            pass
+
+
+if GH_ON:
+    try:
+        _prepare()
+    except Exception as e:                      # start anyway; worker keeps retrying before it ever writes
+        backup_state["error"] = str(e)
+    threading.Thread(target=_backup_worker, daemon=True).start()
+    atexit.register(_flush_at_exit)
+    if not backup_state["ready"]:
+        _dirty.set()
+
+
+@app.after_request
+def _mark_dirty(resp):
+    if (GH_ON and request.method == "POST" and resp.status_code < 400
+            and request.path not in ("/admin/login", "/admin/logout")):
+        _dirty.set()
+    return resp
+
+
+def backup_text():
+    if not GH_ON:
+        return "Backup: off (set GITHUB_TOKEN and GITHUB_REPO to keep data across restarts)"
+    if backup_state["error"]:
+        return "Backup problem: " + backup_state["error"]
+    if backup_state["last_ok"]:
+        return "Backup: saved to GitHub at " + backup_state["last_ok"]
+    return "Backup: on, nothing to save yet" if backup_state["ready"] else "Backup: connecting..."
 
 
 # ---------- helpers ----------
@@ -233,6 +424,7 @@ def load_admin_data():
         today_count = db.q("SELECT COUNT(*) FROM orders WHERE day=?", (day,)).fetchone()[0]
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
+        "backup": backup_text(),
         "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5]) for r in orders],
         "allowances": [dict(key=r[0], name=r[1], limit=r[2], used=r[3]) for r in allow],
     }
