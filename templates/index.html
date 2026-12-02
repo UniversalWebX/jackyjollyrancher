@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <div class="wrap center">
-  <div class="badge">J</div>
+  <img class="logo" src="/static/logo.png" alt="Jacky's Jolly Ranchers" width="260">
   <h1>Order a Jolly Rancher from Jacky</h1>
   <p class="muted">One per person, per day.</p>
 
@@ -15,18 +15,69 @@
 
     <div style="margin-top:18px"><label>Candy</label></div>
     <button type="button" id="jr" class="choice selected" aria-pressed="true">Jolly Rancher</button>
+
+    <div id="colorBox">
+      <label>Color</label>
+      <div class="swatches" role="radiogroup" aria-label="Jolly Rancher color">
+        {% for c in colors %}
+        <button type="button" class="swatch {{ 'any' if c == 'Any' else '' }}{{ ' selected' if c == 'Any' else '' }}"
+                data-color="{{ c }}" role="radio" aria-checked="{{ 'true' if c == 'Any' else 'false' }}"
+                aria-label="{{ c if c != 'Any' else 'Any color' }}" title="{{ c if c != 'Any' else 'Any color' }}"
+                {% if c != 'Any' %}style="background:{{ {'Blue':'#2b7de9','Red':'#e5262b','Green':'#2fb344','Purple':'#8b4fd8','Orange':'#f58a1f','Pink':'#f472b6'}[c] }}"{% endif %}></button>
+        {% endfor %}
+      </div>
+      <p class="muted" id="colorName" style="margin:4px 0 0">Any color</p>
+    </div>
+    <input type="hidden" name="color" id="color" value="Any">
+
     <input id="other" name="other" type="text" maxlength="40" value="{{ other or '' }}"
-           placeholder="Or type a different candy">
+           placeholder="Or type a different candy" style="margin-top:16px">
     <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher.</p>
     <button type="submit" class="primary full">Place order</button>
   </form>
+
+  <div class="tools">
+    <button type="button" id="qrBtn">QR code</button>
+    <button type="button" id="copyBtn">Copy link</button>
+  </div>
 </div>
+
+<dialog id="qrDialog">
+  <h2>Scan to order</h2>
+  <img src="/qr.svg" alt="QR code linking to this site" width="300" height="300">
+  <div class="row" style="justify-content:center">
+    <a class="btn" href="/qr.png?download=1">Download PNG</a>
+    <button type="button" id="qrClose">Close</button>
+  </div>
+</dialog>
+
 <script>
 const jr = document.getElementById('jr'), other = document.getElementById('other');
-function sync(){ const on = !other.value.trim(); jr.classList.toggle('selected', on); jr.setAttribute('aria-pressed', on); }
+const colorBox = document.getElementById('colorBox'), colorInput = document.getElementById('color');
+const colorName = document.getElementById('colorName'), swatches = [...document.querySelectorAll('.swatch')];
+function sync(){
+  const on = !other.value.trim();
+  jr.classList.toggle('selected', on); jr.setAttribute('aria-pressed', on);
+  colorBox.style.display = on ? '' : 'none';
+}
+function pick(c){
+  colorInput.value = c; colorName.textContent = c === 'Any' ? 'Any color' : c;
+  swatches.forEach(b => { const on = b.dataset.color === c; b.classList.toggle('selected', on); b.setAttribute('aria-checked', on); });
+}
+swatches.forEach(b => b.addEventListener('click', () => pick(b.dataset.color)));
 jr.addEventListener('click', () => { other.value = ''; sync(); });
 other.addEventListener('input', sync);
 sync();
+
+const dlg = document.getElementById('qrDialog');
+document.getElementById('qrBtn').addEventListener('click', () => dlg.showModal());
+document.getElementById('qrClose').addEventListener('click', () => dlg.close());
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+const copyBtn = document.getElementById('copyBtn');
+copyBtn.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(location.origin + '/'); copyBtn.textContent = 'Copied!'; }
+  catch (e) { copyBtn.textContent = location.origin + '/'; }
+  setTimeout(() => copyBtn.textContent = 'Copy link', 2000);
+});
 </script>
 {% endblock %}
-

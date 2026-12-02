@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="theme-color" content="#ffffff">
 <title>{% block title %}Jolly Rancher Orders{% endblock %}</title>
 <style>
   :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ee;--accent:#e5484d;--accent-d:#c93a3f}
@@ -39,9 +43,21 @@
   .stat{display:inline-block;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 16px;margin:6px 8px 0 0}
   .stat b{font-size:1.4rem;display:block;line-height:1.2}
   .center{text-align:center}
-  .badge{width:56px;height:56px;border-radius:16px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.6rem;font-weight:800;margin:0 auto 14px}
+  .logo{display:block;margin:0 auto 10px;width:min(260px,70%);height:auto}
+  .logo.sm{width:120px;margin:0}
   button.choice{width:100%;margin:8px 0 10px;padding:12px;font-size:1rem}
   button.choice.selected{background:var(--accent);border-color:var(--accent);color:#fff}
+  .swatches{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0 2px}
+  .swatch{width:38px;height:38px;border-radius:50%;padding:0;border:3px solid #fff;box-shadow:0 0 0 1px #c9cfdb;position:relative}
+  .swatch.any{background:conic-gradient(#3b82f6,#ef4444,#22c55e,#a855f7,#f97316,#ec4899,#3b82f6)}
+  .swatch.selected{box-shadow:0 0 0 3px var(--ink)}
+  .swatch:hover{transform:scale(1.07)}
+  .tools{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:6px}
+  dialog{border:0;border-radius:16px;padding:22px;max-width:340px;width:90%;text-align:center;box-shadow:0 20px 60px rgba(20,30,50,.3)}
+  dialog::backdrop{background:rgba(20,30,50,.45)}
+  dialog img{width:100%;height:auto;display:block;margin:10px 0}
+  a.btn{display:inline-block;text-decoration:none;border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 16px;font-size:.95rem;font-weight:600;border-radius:10px}
+  a.btn:hover{background:#f1f3f7}
   .hr{border:0;border-top:1px solid var(--line);margin:20px 0}
   @media(max-width:600px){th:nth-child(3),td:nth-child(3){display:none}}
 </style>

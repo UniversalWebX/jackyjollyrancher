@@ -2,6 +2,7 @@ import atexit
 import base64
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -15,8 +16,9 @@ from datetime import datetime
 from functools import wraps
 from zoneinfo import ZoneInfo
 
-from flask import (Flask, abort, flash, jsonify, redirect, render_template,
-                   request, session, url_for)
+import segno
+from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template,
+                   request, send_from_directory, session, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -40,6 +42,8 @@ if USE_PG:
 
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
+COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Orange", "Pink"]
+SITE_URL = os.environ.get("SITE_URL", "").strip()   # optional: force the address used in the QR code
 
 
 # ---------- database ----------
@@ -79,16 +83,20 @@ def init_db():
             name TEXT NOT NULL,
             name_key TEXT NOT NULL,
             candy TEXT NOT NULL DEFAULT 'Jolly Rancher',
+            color TEXT NOT NULL DEFAULT '',
             day TEXT NOT NULL,
             created_at TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'new')""")
         # migrate databases created before the candy column existed
         if USE_PG:
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS candy TEXT NOT NULL DEFAULT 'Jolly Rancher'")
+            db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT ''")
         else:
             cols = [r[1] for r in db.q("PRAGMA table_info(orders)").fetchall()]
             if "candy" not in cols:
                 db.q("ALTER TABLE orders ADD COLUMN candy TEXT NOT NULL DEFAULT 'Jolly Rancher'")
+            if "color" not in cols:
+                db.q("ALTER TABLE orders ADD COLUMN color TEXT NOT NULL DEFAULT ''")
         db.q("CREATE INDEX IF NOT EXISTS idx_orders_key_day ON orders(name_key, day)")
         db.q("""CREATE TABLE IF NOT EXISTS allowances (
             name_key TEXT PRIMARY KEY,
@@ -170,7 +178,7 @@ def snapshot():
         return {
             "version": 1,
             "orders": [list(r) for r in db.q(
-                "SELECT id, name, name_key, candy, day, created_at, status FROM orders ORDER BY id").fetchall()],
+                "SELECT id, name, name_key, candy, day, created_at, status, color FROM orders ORDER BY id").fetchall()],
             "allowances": [list(r) for r in db.q(
                 "SELECT name_key, display_name, daily_limit FROM allowances ORDER BY name_key").fetchall()],
             "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
@@ -180,7 +188,7 @@ def snapshot():
 def _valid(data):
     try:
         return (isinstance(data, dict)
-                and all(len(r) == 7 for r in data.get("orders", []))
+                and all(len(r) in (7, 8) for r in data.get("orders", []))
                 and all(len(r) == 3 for r in data.get("allowances", []))
                 and all(len(r) == 2 for r in data.get("settings", [])))
     except TypeError:
@@ -193,7 +201,8 @@ def replace_all(data):
         for t in ("orders", "allowances", "settings"):
             db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
-            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status) VALUES (?,?,?,?,?,?,?)", r)
+            r = list(r) + [""] * (8 - len(r))      # older backup files have no color column
+            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status, color) VALUES (?,?,?,?,?,?,?,?)", r)
         for r in data.get("allowances", []):
             db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", r)
         for r in data.get("settings", []):
@@ -409,11 +418,44 @@ def index():
     return render_template("index.html")
 
 
+@app.context_processor
+def inject_colors():
+    return {"colors": COLORS}
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return send_from_directory(app.static_folder, "favicon.ico", max_age=86400)
+
+
+def _qr(kind):
+    url = SITE_URL or request.url_root
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind=kind, scale=12 if kind == "png" else 10, border=3, dark="#1c2230")
+    headers = {"Cache-Control": "public, max-age=3600"}
+    if request.args.get("download"):
+        headers["Content-Disposition"] = f'attachment; filename="jacky-jolly-ranchers-qr.{kind}"'
+    return Response(buf.getvalue(), mimetype="image/svg+xml" if kind == "svg" else "image/png", headers=headers)
+
+
+@app.get("/qr.svg")
+def qr_svg():
+    return _qr("svg")
+
+
+@app.get("/qr.png")
+def qr_png():
+    return _qr("png")
+
+
 @app.post("/order")
 def order():
     name = norm(request.form.get("name", ""))
     other = norm(request.form.get("other", ""))
     candy = other or DEFAULT_CANDY
+    color = request.form.get("color", "Any")
+    color = "" if other else (color if color in COLORS else "Any")
+    label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
     if not name or len(name) > 40:
         return render_template("index.html", other=other, error="Please enter your name (up to 40 characters)."), 400
     if len(candy) > 40:
@@ -429,9 +471,9 @@ def order():
             return render_template(
                 "index.html", name=name, other=other,
                 error=f"Sorry {name}, you've already ordered your Jolly Rancher for today. Come back tomorrow!"), 429
-        db.q("INSERT INTO orders (name, name_key, candy, day, created_at) VALUES (?,?,?,?,?)",
-             (name, nk, candy, day, datetime.now(TZ).isoformat(timespec="seconds")))
-    return render_template("index.html", success=name, candy=candy)
+        db.q("INSERT INTO orders (name, name_key, candy, color, day, created_at) VALUES (?,?,?,?,?,?)",
+             (name, nk, candy, color, day, datetime.now(TZ).isoformat(timespec="seconds")))
+    return render_template("index.html", success=name, candy=label)
 
 
 @app.get("/healthz")
@@ -469,7 +511,7 @@ def admin_logout():
 def load_admin_data():
     day = today()
     with DB() as db:
-        orders = db.q("SELECT id, name, created_at, status, day, candy FROM orders ORDER BY id DESC LIMIT 500").fetchall()
+        orders = db.q("SELECT id, name, created_at, status, day, candy, color FROM orders ORDER BY id DESC LIMIT 500").fetchall()
         allow = db.q("""SELECT a.name_key, a.display_name, a.daily_limit,
                         (SELECT COUNT(*) FROM orders o WHERE o.name_key=a.name_key AND o.day=?)
                         FROM allowances a ORDER BY a.display_name""", (day,)).fetchall()
@@ -478,7 +520,7 @@ def load_admin_data():
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
         "backup": backup_text(),
-        "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5]) for r in orders],
+        "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5], color=r[6]) for r in orders],
         "allowances": [dict(key=r[0], name=r[1], limit=r[2], used=r[3]) for r in allow],
     }
 
