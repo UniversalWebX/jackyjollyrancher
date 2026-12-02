@@ -22,15 +22,57 @@
     <p class="muted" style="margin-top:0">Orders you mark fulfilled disappear from this list an hour later. They still count toward that person's daily limit.</p>
     <p class="muted" id="count">{{ today_count }} today ({{ day }}) · refreshes every 10 seconds</p>
     <table>
-      <thead><tr><th>Name</th><th>Candy</th><th>Placed</th><th>Status</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Candy</th><th>Collect</th><th>Placed</th><th>Status</th><th></th></tr></thead>
       <tbody id="orders"></tbody>
     </table>
     <p id="empty" class="muted" style="display:none">No orders yet.</p>
   </div>
 
   <div class="card">
+    <h2>Jolly Rancher colors</h2>
+    <p class="muted" style="margin-top:0">Mark a color out of stock and customers see it crossed out and can't order it.</p>
+    <div id="stock" class="row"></div>
+  </div>
+
+  <div class="card">
+    <h2>Where to collect: schedule PDF</h2>
+    <p class="muted" style="margin-top:0" id="pdfState">{{ 'A schedule PDF is uploaded; signed-in students can open it from the order form.' if has_pdf else 'No PDF uploaded yet, so the button is hidden on the order form.' }}</p>
+    <form method="post" action="/admin/schedule" enctype="multipart/form-data" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="file" name="pdf" accept="application/pdf,.pdf" required>
+      <button class="primary">Upload PDF</button>
+    </form>
+    {% if has_pdf %}<div class="row" style="margin-top:10px"><a class="btn" href="/schedule.pdf" target="_blank" rel="noopener">View current PDF</a>
+    <form method="post" action="/admin/schedule" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="remove" value="1"><button class="sm">Remove PDF</button></form></div>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2>Class list (who can sign up)</h2>
+    <p class="muted" style="margin-top:0">Only these people can create an account. One name per line. Capital letters, spacing, hyphens and small typos are forgiven; if a typo fits two people equally (like Anna Zhou / Anna Zhu) the student is asked to type the exact name. <strong id="rosterN">{{ roster_n }}</strong> names saved. People who already have an account are not affected.</p>
+    <form method="post" action="/admin/roster">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <textarea name="roster" rows="10" style="width:100%;padding:10px;font:inherit;border:1px solid #d2d7e2;border-radius:10px" placeholder="Paste names here, one per line">{{ roster_text }}</textarea>
+      <button class="primary" style="margin-top:10px">Save class list</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Blocklist</h2>
+    <p class="muted" style="margin-top:0">Blocked names, phone numbers and emails can't sign up, sign in or order.</p>
+    <form method="post" action="/admin/block" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="text" name="who" placeholder="Name, phone number or email" maxlength="80" required>
+      <button class="primary">Block</button>
+    </form>
+    <table style="margin-top:14px">
+      <thead><tr><th>Blocked</th><th>Type</th><th></th></tr></thead>
+      <tbody id="blocks"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
     <h2>Who can order more?</h2>
-    <p class="muted">Default limit for everyone is <strong id="deflim">{{ default_limit }}</strong> per day. Enter a name (they must have an account) or a phone number to give that person a different daily limit.</p>
+    <p class="muted">Default limit for everyone is <strong id="deflim">{{ default_limit }}</strong> per day. Enter a name (they must have an account), a phone number or an email to give that person a different daily limit.</p>
     <form method="post" action="/admin/limit" class="row">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       <input type="text" name="name" placeholder="Name or phone number" maxlength="40" required>
@@ -54,7 +96,7 @@
     <h2>Accounts</h2>
     <p class="muted">People who signed up. Removing an account lets them sign up again; their past orders stay.</p>
     <table>
-      <thead><tr><th>Name</th><th>Phone</th><th>Orders today</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Phone / email</th><th>Orders today</th><th></th></tr></thead>
       <tbody id="accts"></tbody>
     </table>
     <hr class="hr">
@@ -62,7 +104,7 @@
     <form method="post" action="/admin/account/add" class="row">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       <input type="text" name="name" placeholder="Full name" maxlength="40" required>
-      <input type="text" name="phone" placeholder="Phone number" maxlength="20" required>
+      <input type="text" name="phone" placeholder="Phone number or email" maxlength="80" required>
       <button>Add account</button>
     </form>
   </div>
@@ -84,24 +126,33 @@ function render(d){
   document.getElementById('orders').innerHTML = d.orders.map(o => {
     const t = new Date(o.created_at).toLocaleString();
     const next = o.status === 'done' ? 'new' : 'done';
-    return `<tr><td><strong>${esc(o.name)}</strong>${o.phone ? '<br><span class="muted">' + esc(o.phone) + '</span>' : ''}</td><td>${esc(o.candy)}${o.color ? ' <span class="muted">(' + esc(o.color === 'Any' ? 'any color' : o.color) + ')</span>' : ''}</td><td>${esc(t)}</td>
+    return `<tr><td><strong>${esc(o.name)}</strong>${o.phone ? '<br><span class="muted">' + esc(o.phone) + '</span>' : ''}</td><td>${esc(o.candy)}${o.color ? ' <span class="muted">(' + esc(o.color === 'Any' ? 'any color' : o.color) + ')</span>' : ''}</td><td>${esc(o.pickup || '')}</td><td>${esc(t)}</td>
       <td><span class="pill ${o.status}">${o.status === 'done' ? 'fulfilled' : 'new'}</span></td>
       <td style="text-align:right">${btn(`/admin/order/${o.id}/status`, {status: next}, o.status==='done'?'Undo':'Mark fulfilled', '')}
       ${btn(`/admin/order/${o.id}/delete`, {}, 'Delete', '')}</td></tr>`;
   }).join('');
+  document.getElementById('rosterN') && (document.getElementById('rosterN').textContent = d.roster_n);
+  document.getElementById('stock').innerHTML = d.stock.map(s =>
+    `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.color)}</strong>
+     <span class="pill ${s.out ? 'new' : 'done'}">${s.out ? 'OUT OF STOCK' : 'in stock'}</span>
+     ${btn('/admin/stock', {color: s.color, out: s.out ? '0' : '1'}, s.out ? 'Back in stock' : 'Mark out of stock', '')}</div>`).join('');
+  document.getElementById('blocks').innerHTML = d.blocks.length ? d.blocks.map(b =>
+    `<tr><td><strong>${esc(b.label)}</strong></td><td>${esc(b.type)}</td><td style="text-align:right">${btn('/admin/unblock', {i: b.i}, 'Unblock', '')}</td></tr>`
+  ).join('') : '<tr><td colspan="3" class="muted">Nobody is blocked.</td></tr>';
   document.getElementById('allow').innerHTML = d.allowances.length ? d.allowances.map(a =>
     `<tr><td><strong>${esc(a.name)}</strong>${a.phone ? '<br><span class="muted">' + esc(a.phone) + '</span>' : ''}</td><td>${a.limit}</td><td>${a.used}</td>
      <td style="text-align:right">${btn('/admin/limit/delete', {key: a.key}, 'Remove', '')}</td></tr>`
   ).join('') : '<tr><td colspan="4" class="muted">No overrides yet.</td></tr>';
   document.getElementById('accts').innerHTML = d.accounts.length ? d.accounts.map(a =>
     `<tr><td><strong>${esc(a.name)}</strong></td><td>${esc(a.phone_fmt)}</td><td>${a.today}</td>
-     <td style="text-align:right">${btn('/admin/account/delete', {phone: a.phone}, 'Remove', '')}</td></tr>`
+     <td style="text-align:right">${a.blocked ? '<span class="pill new">blocked</span> ' : btn('/admin/block', {who: [a.phone]}, 'Block', '').replace('</form>', '<input type="hidden" name="who" value="' + esc(a.name) + '"></form>')}
+     ${btn('/admin/account/delete', {phone: a.phone}, 'Remove', '')}</td></tr>`
   ).join('') : '<tr><td colspan="4" class="muted">No accounts yet.</td></tr>';
 }
 async function refresh(){
   try { const r = await fetch('/admin/data', {credentials:'same-origin'}); if (r.ok) render(await r.json()); } catch(e){}
 }
-render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts}|tojson }});
+render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts, 'stock': stock, 'blocks': blocks, 'roster_n': roster_n, 'has_pdf': has_pdf}|tojson }});
 setInterval(refresh, 10000);
 </script>
 {% endblock %}

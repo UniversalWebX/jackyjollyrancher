@@ -104,3 +104,102 @@ def fmt_phone(p: str) -> str:
     if p and p.isdigit() and len(p) == 10:
         return f"({p[:3]}) {p[3:6]}-{p[6:]}"
     return p or ""
+
+
+# ---------- class list (only people on it can create an account) ----------
+import unicodedata
+
+EMAIL_RE = re.compile(r"^[a-z0-9._%+\-]{1,64}@[a-z0-9\-]+(\.[a-z0-9\-]+)*\.[a-z]{2,}$")
+
+
+def parse_roster(text: str):
+    """One name per line. Blank lines and duplicates are dropped; the original spelling is kept."""
+    seen, out = set(), []
+    for line in (text or "").replace("\r", "\n").split("\n"):
+        n = clean_spaces(line)
+        k = name_tokens(n)
+        if n and k and tuple(k) not in seen:
+            seen.add(tuple(k))
+            out.append(n)
+    return out
+
+
+def name_tokens(s: str):
+    """Lower-case words with accents, apostrophes and periods removed and hyphens read as spaces."""
+    s = unicodedata.normalize("NFKD", s or "")
+    s = "".join(ch for ch in s if not unicodedata.combining(ch)).casefold()
+    s = re.sub(r"[-_]", " ", re.sub(r"['’.`]", "", s))
+    return [t for t in re.sub(r"[^a-z0-9 ]", " ", s).split() if t]
+
+
+def name_key(s: str) -> str:
+    """Order- and punctuation-insensitive key: 'Pei-Chun Fu' == 'fu pei chun'."""
+    return "".join(sorted(name_tokens(s)))
+
+
+def _dist(a: str, b: str, cap: int) -> int:
+    """Edit distance where a swapped pair of neighbouring letters counts as one mistake."""
+    if abs(len(a) - len(b)) > cap:
+        return cap + 1
+    prev2, prev = None, list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            cost = a[i - 1] != b[j - 1]
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+def typo_allowance(n: int) -> int:
+    return 0 if n < 6 else (1 if n < 12 else 2)
+
+
+def match_roster(raw: str, roster):
+    """Returns (roster_name, None) or (None, 'none'|'ambiguous').
+    Capital letters, spacing, hyphens, accents and word order don't matter, and a small typo is
+    forgiven (1 mistake in short names, 2 in long ones). If a typo fits two people equally well
+    (Anna Zhou / Anna Zhu) we refuse rather than guess; an exact spelling always wins."""
+    toks = name_tokens(raw)
+    if not toks:
+        return None, "none"
+    ordered, srt = "".join(toks), name_key(raw)
+    exact, close = [], []
+    for entry in roster:
+        et = name_tokens(entry)
+        eo, es = "".join(et), "".join(sorted(et))
+        if ordered == eo:
+            exact.append((0, entry))
+        elif srt == es:
+            exact.append((1, entry))
+        else:
+            if len(toks) != len(et):          # a one-word entry like "tuna" never typo-matches a full name
+                continue
+            cap = typo_allowance(min(len(srt), len(es)))
+            if cap:
+                d = min(_dist(ordered, eo, cap), _dist(srt, es, cap))
+                if d <= cap:
+                    close.append((d, entry))
+    pool = exact or close
+    if not pool:
+        return None, "none"
+    best = min(d for d, _ in pool)
+    top = [e for d, e in pool if d == best]
+    if len(top) > 1:
+        return None, "ambiguous"
+    return top[0], None
+
+
+def clean_contact(raw: str, strict: bool = True, allow_email: bool = True):
+    """A phone number OR an email. Returns (stored_value, error)."""
+    s = (raw or "").strip()
+    if "@" in s:
+        if not allow_email:
+            return None, "Please use a phone number (a code will be texted to it)."
+        e = s.lower()
+        if len(e) > 80 or not EMAIL_RE.match(e) or ".." in e:
+            return None, "That email address doesn't look valid."
+        return e, None
+    return clean_phone(s, strict)
