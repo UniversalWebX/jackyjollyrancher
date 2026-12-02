@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from functools import wraps
@@ -43,6 +44,15 @@ if USE_PG:
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
 COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
+# --- real phone check: a texted code (Twilio Verify). Off unless all three variables are set. ---
+TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
+TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
+TWILIO_VERIFY = os.environ.get("TWILIO_VERIFY_SERVICE_SID", "")
+TWILIO_API = os.environ.get("TWILIO_API", "https://verify.twilio.com")
+VERIFY_ON = bool(TWILIO_SID and TWILIO_TOKEN and TWILIO_VERIFY)
+SMS_DAILY_CAP = int(os.environ.get("SMS_DAILY_CAP", "150"))      # stops anyone running up your text bill
+ALLOW_INTL_SMS = os.environ.get("ALLOW_INTL_SMS") == "1"         # texts to non-US/Canada numbers are off by default
+_sms_budget = {"day": "", "n": 0}
 FULFILLED_TTL = 3600   # fulfilled orders disappear from the admin list after this many seconds
 
 
@@ -401,15 +411,66 @@ def limit_for(db, name_key: str) -> int:
 _hits = {}
 
 
-def rate_limited(bucket: str, max_hits: int, window: int) -> bool:
+def rate_limited(bucket: str, max_hits: int, window: int, key=None) -> bool:
     now = time.time()
-    k = (bucket, request.remote_addr)
+    k = (bucket, key or request.remote_addr)
     hits = [t for t in _hits.get(k, []) if now - t < window]
     hits.append(now)
     _hits[k] = hits
     if len(_hits) > 5000:
         _hits.clear()
     return len(hits) > max_hits
+
+
+def _twilio(path, form):
+    req = urllib.request.Request(
+        f"{TWILIO_API}/v2/Services/{TWILIO_VERIFY}{path}", method="POST",
+        data=urllib.parse.urlencode(form).encode(),
+        headers={"Authorization": "Basic " + base64.b64encode(f"{TWILIO_SID}:{TWILIO_TOKEN}".encode()).decode(),
+                 "Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except Exception:
+            return e.code, {}
+    except Exception:
+        return 0, {}
+
+
+def _e164(phone):
+    return phone if phone.startswith("+") else "+1" + phone
+
+
+def sms_budget_ok():
+    with _write_lock:
+        day = today()
+        if _sms_budget["day"] != day:
+            _sms_budget.update(day=day, n=0)
+        if _sms_budget["n"] >= SMS_DAILY_CAP:
+            return False
+        _sms_budget["n"] += 1
+        return True
+
+
+def send_code(phone):
+    code, js = _twilio("/Verifications", {"To": _e164(phone), "Channel": "sms"})
+    if code in (200, 201) and js.get("status") == "pending":
+        return True, None
+    if code == 429:
+        return False, "Too many texts were sent to that number. Wait a few minutes and try again."
+    return False, "We couldn't text that number. Check it and try again."
+
+
+def check_code(phone, entered):
+    code, js = _twilio("/VerificationCheck", {"To": _e164(phone), "Code": entered})
+    if code == 200 and js.get("status") == "approved":
+        return True, None
+    if code == 404 or js.get("status") in ("expired", "max_attempts_reached", "canceled"):
+        return False, "That code expired. Press Use a different number and start again."
+    return False, "That code isn't right. Try again."
 
 
 def csrf_token() -> str:
@@ -458,31 +519,16 @@ def current_account():
 
 @app.context_processor
 def inject_common():
-    return {"colors": COLORS, "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
+    pend = session.get("pending")
+    return {"colors": COLORS, "verify_on": VERIFY_ON,
+            "pending_phone": fmt_phone(pend["phone"]) if pend else None,
+            "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
 
 
-@app.post("/account")
-def signin():
-    """Create an account (first time) or sign in (same phone + same name)."""
-    check_csrf()
-    raw_name, raw_phone = norm(request.form.get("name", "")), request.form.get("phone", "")
-    ctx = dict(name=raw_name, phone=raw_phone)
-    if rate_limited("signin", 10, 300):
-        return render_template("index.html", signin_error="Too many tries. Wait a few minutes.", **ctx), 429
-    phone, perr = clean_phone(raw_phone)
-    if perr:
-        return render_template("index.html", signin_error=perr, **ctx), 400
+def _finish_signin(phone, name):
+    """Create the account if it doesn't exist yet, then sign this browser in."""
     with _write_lock, DB() as db:
-        row = db.q("SELECT name, name_key FROM accounts WHERE phone=?", (phone,)).fetchone()
-        if row:
-            if row[1] != key_of(raw_name):
-                return render_template(
-                    "index.html", signin_error="That phone number is already registered under a different name. "
-                    "Use the name you signed up with.", **ctx), 403
-        else:
-            name, nerr = validate_name(raw_name)
-            if nerr:
-                return render_template("index.html", signin_error=nerr, **ctx), 400
+        if not db.q("SELECT 1 FROM accounts WHERE phone=?", (phone,)).fetchone():
             db.q("INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)",
                  (phone, name, key_of(name), datetime.now(TZ).isoformat(timespec="seconds")))
             # an owner-set limit that was saved under this person's name moves over to their account
@@ -490,8 +536,78 @@ def signin():
             if legacy and not db.q("SELECT 1 FROM allowances WHERE name_key=?", (phone,)).fetchone():
                 db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", (phone, name, legacy[0]))
                 db.q("DELETE FROM allowances WHERE name_key=?", (key_of(name),))
+    session.pop("pending", None)
     session["acct"] = phone
     session.permanent = True
+
+
+@app.post("/account")
+def signin():
+    """Step 1: name + phone. Texts a code when verification is on; otherwise signs in right away."""
+    check_csrf()
+    raw_name, raw_phone = norm(request.form.get("name", "")), request.form.get("phone", "")
+    ctx = dict(name=raw_name, phone=raw_phone)
+    if rate_limited("signin", 10, 300):
+        return render_template("index.html", signin_error="Too many tries. Wait a few minutes.", **ctx), 429
+    phone, perr = clean_phone(raw_phone, strict=not VERIFY_ON)
+    if perr:
+        return render_template("index.html", signin_error=perr, **ctx), 400
+    with DB() as db:
+        row = db.q("SELECT name, name_key FROM accounts WHERE phone=?", (phone,)).fetchone()
+    if row:
+        if row[1] != key_of(raw_name):
+            return render_template(
+                "index.html", signin_error="That phone number is already registered under a different name. "
+                "Use the name you signed up with.", **ctx), 403
+        name = row[0]
+    else:
+        name, nerr = validate_name(raw_name)
+        if nerr:
+            return render_template("index.html", signin_error=nerr, **ctx), 400
+    if not VERIFY_ON:
+        _finish_signin(phone, name)
+        return redirect(url_for("index"))
+
+    # --- real phone check: text a code (every checked step above is free; only now do we spend a text) ---
+    if phone.startswith("+") and not ALLOW_INTL_SMS:
+        return render_template("index.html", signin_error="Right now only US and Canada phone numbers can sign up.", **ctx), 400
+    if rate_limited("sms_ip", 5, 600) or rate_limited("sms_phone", 3, 600, key=phone):
+        return render_template("index.html", signin_error="Too many codes requested. Wait 10 minutes and try again.", **ctx), 429
+    if not sms_budget_ok():
+        return render_template("index.html", signin_error="Sign-ups are paused for today. Please try again tomorrow.", **ctx), 503
+    sent, err = send_code(phone)
+    if not sent:
+        return render_template("index.html", signin_error=err, **ctx), 502
+    session["pending"] = {"phone": phone, "name": name, "tries": 0}
+    return redirect(url_for("index"))
+
+
+@app.post("/verify")
+def verify():
+    """Step 2: the code from the text message."""
+    check_csrf()
+    pend = session.get("pending")
+    if not pend:
+        return redirect(url_for("index"))
+    entered = re.sub(r"\D", "", request.form.get("code", ""))
+    if not 4 <= len(entered) <= 10:
+        return render_template("index.html", signin_error="Enter the code from the text message."), 400
+    pend["tries"] = pend.get("tries", 0) + 1
+    session["pending"] = pend
+    if pend["tries"] > 5 or rate_limited("verify", 20, 600):
+        session.pop("pending", None)
+        return render_template("index.html", signin_error="Too many wrong codes. Start again."), 429
+    good, err = check_code(pend["phone"], entered)
+    if not good:
+        return render_template("index.html", signin_error=err), 400
+    _finish_signin(pend["phone"], pend["name"])
+    return redirect(url_for("index"))
+
+
+@app.post("/verify/cancel")
+def verify_cancel():
+    check_csrf()
+    session.pop("pending", None)
     return redirect(url_for("index"))
 
 
@@ -596,6 +712,9 @@ def load_admin_data():
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
         "backup": backup_text(),
+        "verify": ("Phone check: texted codes ON (%d of %d texts used today)" % (
+                       _sms_budget["n"] if _sms_budget["day"] == day else 0, SMS_DAILY_CAP)) if VERIFY_ON
+                  else "Phone check: OFF. Only the number's format is checked. Add the Twilio settings to text a code.",
         "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5], color=r[6],
                         phone=fmt_phone(r[7]), fulfilled_at=r[8])
                    for r in rows if not _hidden(r[3], r[8])],

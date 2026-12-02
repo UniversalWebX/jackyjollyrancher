@@ -11,6 +11,7 @@
   </div>
 
   <p class="muted" id="backup">{{ backup }}</p>
+  <p class="muted" id="verify" style="margin-top:-8px">{{ verify }}</p>
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
     {% for cat, m in msgs %}<div class="msg {{ cat }}">{{ m }}</div>{% endfor %}
@@ -77,6 +78,7 @@ function btn(action, fields, label, cls){
 function render(d){
   document.getElementById('count').textContent = `${d.today_count} today (${d.day}) · refreshes every 10 seconds`;
   document.getElementById('backup').textContent = d.backup;
+  document.getElementById('verify').textContent = d.verify;
   document.getElementById('deflim').textContent = d.default_limit;
   document.getElementById('empty').style.display = d.orders.length ? 'none' : 'block';
   document.getElementById('orders').innerHTML = d.orders.map(o => {
@@ -99,7 +101,7 @@ function render(d){
 async function refresh(){
   try { const r = await fetch('/admin/data', {credentials:'same-origin'}); if (r.ok) render(await r.json()); } catch(e){}
 }
-render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'orders': orders, 'allowances': allowances, 'accounts': accounts}|tojson }});
+render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts}|tojson }});
 setInterval(refresh, 10000);
 </script>
 {% endblock %}

@@ -17,6 +17,9 @@ FAKE_WORDS = {
     "firstname", "lastname", "fullname", "yourname", "name", "poop", "fart", "penis", "fuck", "shit",
     "bitch", "batman", "superman", "spiderman", "ironman", "pikachu", "minecraft", "roblox",
 }
+# letter pairs that essentially never occur in real names (random typing produces them a lot)
+IMPOSSIBLE_PAIRS = ("qx", "qz", "qj", "jq", "jx", "xj", "zx", "xz", "vq", "qv", "wq", "jz", "zj", "vx", "xv",
+                    "kq", "qk", "gq", "qg", "pq", "qp", "fq", "qf", "bq", "qb", "cx", "xc", "mq", "qm", "vj", "jv")
 KEYBOARD_RUNS = ("asdf", "qwer", "zxcv", "hjkl", "sdfg", "dfgh", "ghjk", "uiop", "fghj", "qazw", "wsxe")
 NAME_PUNCT = " -'’."
 
@@ -54,15 +57,22 @@ def validate_name(raw: str):
         or any(k in flat for k in KEYBOARD_RUNS)                         # asdf, qwer...
         or any(len(w) >= 4 and not re.search(r"[aeiouy]", w) for w in low_parts)   # "bcdfg"
         or len(set(flat)) <= 2 and len(flat) >= 4                        # "abab cdcd" style
+        or any(re.search(r"[^aeiouy]{5,}", w) for w in low_parts)        # "xkjtbqw": 5+ consonants in a row
+        or any(len(w) >= 6 and re.fullmatch(r"(.{2,3})\1+", w) for w in low_parts)   # "hahaha", "lololo"
+        or any(len(w) >= 6 and sum(ch in "aeiouy" for ch in w) / len(w) > 0.75 for w in low_parts)
+        or any(pair in flat for pair in IMPOSSIBLE_PAIRS)
     )
     if fake:
         return None, "That doesn't look like a real name. Please use your real first and last name."
     return name, None
 
 
-def clean_phone(raw: str):
+def clean_phone(raw: str, strict: bool = True):
     """Returns (normalized_phone, error). 10-digit North American numbers are stored as digits,
-    other countries must start with + and are stored as +digits."""
+    other countries must start with + and are stored as +digits.
+
+    strict=True also rejects numbers that merely look made up (1234 / 0000 / repeating patterns).
+    Turn it off when a texted code proves the number is real, so real numbers are never blocked."""
     s = (raw or "").strip()
     digits = re.sub(r"\D", "", s)
     if not digits:
@@ -75,10 +85,17 @@ def clean_phone(raw: str):
         digits = digits[1:]
     if len(digits) != 10:
         return None, "Enter a 10-digit phone number, like 604 682 0000 (or start with + for other countries)."
-    area, exch = digits[:3], digits[3:6]
-    if (area[0] in "01" or exch[0] in "01" or exch == "555" or len(set(digits)) <= 2
-            or digits in ("1234567890", "9876543210", "0123456789")
-            or area[1:] == "11"):
+    area, exch, line = digits[:3], digits[3:6], digits[6:]
+    fake = (area[0] in "01" or exch[0] in "01" or exch == "555" or len(set(digits)) <= 2
+            or digits in ("1234567890", "9876543210", "0123456789") or area[1:] == "11")
+    if strict:
+        fake = (fake
+                or len(set(line)) == 1                                        # xxx-xxx-0000, 7777
+                or line in ("1234", "2345", "3456", "4567", "5678", "6789",
+                            "4321", "5432", "6543", "7654", "8765", "9876")
+                or bool(re.fullmatch(r"(\d{2,3})\1+\d?", digits[3:]))         # 682-6826, 121-2121
+                or exch == line[:3])
+    if fake:
         return None, "That phone number doesn't look real. Please use your own number."
     return digits, None
 
