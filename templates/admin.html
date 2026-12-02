@@ -3,7 +3,7 @@
 {% block body %}
 <div class="wrap wide">
   <div class="top">
-    <h1>Orders</h1>
+    <div class="row"><img class="logo sm" src="/static/logo.png" alt="Jacky's Jolly Ranchers"><h1>Orders</h1></div>
     <form method="post" action="/admin/logout" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       <button class="sm">Log out</button>
@@ -64,7 +64,7 @@ function render(d){
   document.getElementById('orders').innerHTML = d.orders.map(o => {
     const t = new Date(o.created_at).toLocaleString();
     const next = o.status === 'done' ? 'new' : 'done';
-    return `<tr><td><strong>${esc(o.name)}</strong></td><td>${esc(o.candy)}</td><td>${esc(t)}</td>
+    return `<tr><td><strong>${esc(o.name)}</strong></td><td>${esc(o.candy)}${o.color ? ' <span class="muted">(' + esc(o.color === 'Any' ? 'any color' : o.color) + ')</span>' : ''}</td><td>${esc(t)}</td>
       <td><span class="pill ${o.status}">${o.status === 'done' ? 'fulfilled' : 'new'}</span></td>
       <td style="text-align:right">${btn(`/admin/order/${o.id}/status`, {status: next}, o.status==='done'?'Undo':'Mark fulfilled', '')}
       ${btn(`/admin/order/${o.id}/delete`, {}, 'Delete', '')}</td></tr>`;
