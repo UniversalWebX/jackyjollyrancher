@@ -2,7 +2,6 @@ import atexit
 import base64
 import hashlib
 import hmac
-import io
 import json
 import os
 import re
@@ -16,7 +15,6 @@ from datetime import datetime
 from functools import wraps
 from zoneinfo import ZoneInfo
 
-import segno
 from flask import (Flask, Response, abort, g, flash, jsonify, redirect, render_template,
                    request, send_from_directory, session, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -46,7 +44,6 @@ _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
 COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
 FULFILLED_TTL = 3600   # fulfilled orders disappear from the admin list after this many seconds
-SITE_URL = os.environ.get("SITE_URL", "").strip()   # optional: force the address used in the QR code
 
 
 # ---------- database ----------
@@ -509,25 +506,6 @@ def signout():
 def favicon():
     return send_from_directory(app.static_folder, "favicon.ico", max_age=86400)
 
-
-def _qr(kind):
-    url = SITE_URL or request.url_root
-    buf = io.BytesIO()
-    segno.make(url, error="m").save(buf, kind=kind, scale=12 if kind == "png" else 10, border=3, dark="#1c2230")
-    headers = {"Cache-Control": "public, max-age=3600"}
-    if request.args.get("download"):
-        headers["Content-Disposition"] = f'attachment; filename="jacky-jolly-ranchers-qr.{kind}"'
-    return Response(buf.getvalue(), mimetype="image/svg+xml" if kind == "svg" else "image/png", headers=headers)
-
-
-@app.get("/qr.svg")
-def qr_svg():
-    return _qr("svg")
-
-
-@app.get("/qr.png")
-def qr_png():
-    return _qr("png")
 
 
 @app.post("/order")
