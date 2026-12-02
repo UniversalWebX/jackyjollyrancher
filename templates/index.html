@@ -8,11 +8,32 @@
   {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!</div>{% endif %}
   {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
 
-  <form class="card" id="orderForm" method="post" action="/order" style="text-align:left">
+  {% if signin_error %}<div class="msg err">{{ signin_error }}</div>{% endif %}
+
+  {% if not account %}
+  <form class="card" id="signinForm" method="post" action="/account" style="text-align:left">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <h2>Create an account to order</h2>
+    <p class="muted" style="margin:0 0 12px">Use your real first and last name and your phone number. Come back any time with the same two to sign in.</p>
     <label for="name">Your first and last name</label>
     <input id="name" name="name" type="text" maxlength="40" required autocomplete="name"
            value="{{ name or '' }}" placeholder="e.g. Aengus Johnson">
-
+    <div style="margin-top:14px"><label for="phone">Phone number</label></div>
+    <input id="phone" name="phone" type="tel" maxlength="20" required autocomplete="tel"
+           value="{{ phone or '' }}" placeholder="e.g. 604 682 0000">
+    <button type="submit" class="primary full">Create account / sign in</button>
+    <p class="muted" style="margin:8px 0 0;text-align:center">Press the button to continue. Enter in a text box won't submit.</p>
+  </form>
+  {% else %}
+  <div class="msg ok" style="display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left">
+    <span>Signed in as <strong>{{ account.name }}</strong> · {{ account.phone_fmt }}</span>
+    <form method="post" action="/signout" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="sm">Sign out</button>
+    </form>
+  </div>
+  <form class="card" id="orderForm" method="post" action="/order" style="text-align:left">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <div style="margin-top:18px"><label>Candy</label></div>
     <button type="button" id="jr" class="choice selected" aria-pressed="true">Jolly Rancher</button>
 
@@ -36,6 +57,7 @@
     <button type="submit" class="primary full">Submit order</button>
     <p class="muted" style="margin:8px 0 0;text-align:center">Press the button to order. Enter in a text box won't submit.</p>
   </form>
+  {% endif %}
 
   <div class="tools">
     <button type="button" id="qrBtn">QR code</button>
@@ -54,25 +76,28 @@
 
 <script>
 const jr = document.getElementById('jr'), other = document.getElementById('other');
-const colorBox = document.getElementById('colorBox'), colorInput = document.getElementById('color');
-const colorName = document.getElementById('colorName'), swatches = [...document.querySelectorAll('.swatch')];
-function sync(){
-  const on = !other.value.trim();
-  jr.classList.toggle('selected', on); jr.setAttribute('aria-pressed', on);
-  colorBox.style.display = on ? '' : 'none';
+if (jr) {
+  const colorBox = document.getElementById('colorBox'), colorInput = document.getElementById('color');
+  const colorName = document.getElementById('colorName'), swatches = [...document.querySelectorAll('.swatch')];
+  const sync = () => {
+    const on = !other.value.trim();
+    jr.classList.toggle('selected', on); jr.setAttribute('aria-pressed', on);
+    colorBox.style.display = on ? '' : 'none';
+  };
+  const pick = c => {
+    colorInput.value = c; colorName.textContent = c === 'Any' ? 'Any color' : c;
+    swatches.forEach(b => { const on = b.dataset.color === c; b.classList.toggle('selected', on); b.setAttribute('aria-checked', on); });
+  };
+  swatches.forEach(b => b.addEventListener('click', () => pick(b.dataset.color)));
+  jr.addEventListener('click', () => { other.value = ''; sync(); });
+  other.addEventListener('input', sync);
+  sync();
 }
-function pick(c){
-  colorInput.value = c; colorName.textContent = c === 'Any' ? 'Any color' : c;
-  swatches.forEach(b => { const on = b.dataset.color === c; b.classList.toggle('selected', on); b.setAttribute('aria-checked', on); });
-}
-swatches.forEach(b => b.addEventListener('click', () => pick(b.dataset.color)));
-jr.addEventListener('click', () => { other.value = ''; sync(); });
-other.addEventListener('input', sync);
-sync();
 
-// Enter inside a text box must not place the order; only the Submit button does.
-document.getElementById('orderForm').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+// Enter inside a text box must not submit; only the button does.
+['orderForm', 'signinForm'].forEach(id => {
+  const f = document.getElementById(id);
+  if (f) f.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
 });
 
 const dlg = document.getElementById('qrDialog');

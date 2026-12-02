@@ -17,9 +17,11 @@ from functools import wraps
 from zoneinfo import ZoneInfo
 
 import segno
-from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template,
+from flask import (Flask, Response, abort, g, flash, jsonify, redirect, render_template,
                    request, send_from_directory, session, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
+
+from validation import clean_phone, fmt_phone, validate_name
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
@@ -34,7 +36,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("RENDER") is not None,
-    PERMANENT_SESSION_LIFETIME=60 * 60 * 12,
+    PERMANENT_SESSION_LIFETIME=60 * 60 * 24 * 30,
 )
 
 if USE_PG:
@@ -43,6 +45,7 @@ if USE_PG:
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
 COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
+FULFILLED_TTL = 3600   # fulfilled orders disappear from the admin list after this many seconds
 SITE_URL = os.environ.get("SITE_URL", "").strip()   # optional: force the address used in the QR code
 
 
@@ -84,6 +87,8 @@ def init_db():
             name_key TEXT NOT NULL,
             candy TEXT NOT NULL DEFAULT 'Jolly Rancher',
             color TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL DEFAULT '',
+            fulfilled_at TEXT NOT NULL DEFAULT '',
             day TEXT NOT NULL,
             created_at TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'new')""")
@@ -91,12 +96,27 @@ def init_db():
         if USE_PG:
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS candy TEXT NOT NULL DEFAULT 'Jolly Rancher'")
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT ''")
+            db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT ''")
+            db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfilled_at TEXT NOT NULL DEFAULT ''")
         else:
             cols = [r[1] for r in db.q("PRAGMA table_info(orders)").fetchall()]
             if "candy" not in cols:
                 db.q("ALTER TABLE orders ADD COLUMN candy TEXT NOT NULL DEFAULT 'Jolly Rancher'")
             if "color" not in cols:
                 db.q("ALTER TABLE orders ADD COLUMN color TEXT NOT NULL DEFAULT ''")
+            if "phone" not in cols:
+                db.q("ALTER TABLE orders ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+            if "fulfilled_at" not in cols:
+                db.q("ALTER TABLE orders ADD COLUMN fulfilled_at TEXT NOT NULL DEFAULT ''")
+        # orders already marked fulfilled before this feature: start their one-hour timer now
+        db.q("UPDATE orders SET fulfilled_at=? WHERE status='done' AND fulfilled_at=''",
+             (datetime.now(TZ).isoformat(timespec="seconds"),))
+        db.q("CREATE INDEX IF NOT EXISTS idx_orders_phone_day ON orders(phone, day)")
+        db.q("""CREATE TABLE IF NOT EXISTS accounts (
+            phone TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            name_key TEXT NOT NULL,
+            created_at TEXT NOT NULL)""")
         db.q("CREATE INDEX IF NOT EXISTS idx_orders_key_day ON orders(name_key, day)")
         db.q("""CREATE TABLE IF NOT EXISTS allowances (
             name_key TEXT PRIMARY KEY,
@@ -176,19 +196,22 @@ def _fetch_remote():
 def snapshot():
     with DB() as db:
         return {
-            "version": 1,
+            "version": 2,
             "orders": [list(r) for r in db.q(
-                "SELECT id, name, name_key, candy, day, created_at, status, color FROM orders ORDER BY id").fetchall()],
+                "SELECT id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at FROM orders ORDER BY id").fetchall()],
             "allowances": [list(r) for r in db.q(
                 "SELECT name_key, display_name, daily_limit FROM allowances ORDER BY name_key").fetchall()],
             "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
+            "accounts": [list(r) for r in db.q(
+                "SELECT phone, name, name_key, created_at FROM accounts ORDER BY phone").fetchall()],
         }
 
 
 def _valid(data):
     try:
         return (isinstance(data, dict)
-                and all(len(r) in (7, 8) for r in data.get("orders", []))
+                and all(len(r) in (7, 8, 10) for r in data.get("orders", []))
+                and all(len(r) == 4 for r in data.get("accounts", []))
                 and all(len(r) == 3 for r in data.get("allowances", []))
                 and all(len(r) == 2 for r in data.get("settings", [])))
     except TypeError:
@@ -198,11 +221,13 @@ def _valid(data):
 def replace_all(data):
     """Replace the whole database with the contents of the backup file (all-or-nothing)."""
     with _write_lock, DB() as db:
-        for t in ("orders", "allowances", "settings"):
+        for t in ("orders", "allowances", "settings") + (("accounts",) if "accounts" in data else ()):
             db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
-            r = list(r) + [""] * (8 - len(r))      # older backup files have no color column
-            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status, color) VALUES (?,?,?,?,?,?,?,?)", r)
+            r = list(r) + [""] * (10 - len(r))     # older backup files lack the color/phone/fulfilled_at columns
+            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at) VALUES (?,?,?,?,?,?,?,?,?,?)", r)
+        for r in data.get("accounts", []):
+            db.q("INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)", r)
         for r in data.get("allowances", []):
             db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", r)
         for r in data.get("settings", []):
@@ -271,6 +296,10 @@ def push_now():
         h = hashlib.sha256(text.encode()).hexdigest()
         if h == _last_pushed_hash:
             return
+        code, repo = _gh("GET", "")
+        if code == 200 and repo.get("private") is False and os.environ.get("ALLOW_PUBLIC_BACKUP") != "1":
+            raise RuntimeError("Backup paused: the GitHub repo is PUBLIC and now holds phone numbers. "
+                               "Make it private (repo Settings > Danger Zone > Change visibility).")
         for attempt in range(3):
             _, sha = _fetch_remote()
             body = {"message": "Save data " + datetime.now(TZ).isoformat(timespec="seconds"),
@@ -397,7 +426,8 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 
 def check_csrf():
     sent = request.form.get("csrf") or request.headers.get("X-CSRF", "")
-    if not hmac.compare_digest(sent, session.get("csrf", "")):
+    tok = session.get("csrf", "")
+    if not tok or not hmac.compare_digest(sent, tok):
         abort(400)
 
 
@@ -418,9 +448,61 @@ def index():
     return render_template("index.html")
 
 
+def current_account():
+    if "acct_cache" not in g:
+        phone = session.get("acct")
+        row = None
+        if phone:
+            with DB() as db:
+                row = db.q("SELECT phone, name FROM accounts WHERE phone=?", (phone,)).fetchone()
+        g.acct_cache = {"phone": row[0], "name": row[1], "phone_fmt": fmt_phone(row[0])} if row else None
+    return g.acct_cache
+
+
 @app.context_processor
-def inject_colors():
-    return {"colors": COLORS}
+def inject_common():
+    return {"colors": COLORS, "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
+
+
+@app.post("/account")
+def signin():
+    """Create an account (first time) or sign in (same phone + same name)."""
+    check_csrf()
+    raw_name, raw_phone = norm(request.form.get("name", "")), request.form.get("phone", "")
+    ctx = dict(name=raw_name, phone=raw_phone)
+    if rate_limited("signin", 10, 300):
+        return render_template("index.html", signin_error="Too many tries. Wait a few minutes.", **ctx), 429
+    phone, perr = clean_phone(raw_phone)
+    if perr:
+        return render_template("index.html", signin_error=perr, **ctx), 400
+    with _write_lock, DB() as db:
+        row = db.q("SELECT name, name_key FROM accounts WHERE phone=?", (phone,)).fetchone()
+        if row:
+            if row[1] != key_of(raw_name):
+                return render_template(
+                    "index.html", signin_error="That phone number is already registered under a different name. "
+                    "Use the name you signed up with.", **ctx), 403
+        else:
+            name, nerr = validate_name(raw_name)
+            if nerr:
+                return render_template("index.html", signin_error=nerr, **ctx), 400
+            db.q("INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)",
+                 (phone, name, key_of(name), datetime.now(TZ).isoformat(timespec="seconds")))
+            # an owner-set limit that was saved under this person's name moves over to their account
+            legacy = db.q("SELECT daily_limit FROM allowances WHERE name_key=?", (key_of(name),)).fetchone()
+            if legacy and not db.q("SELECT 1 FROM allowances WHERE name_key=?", (phone,)).fetchone():
+                db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", (phone, name, legacy[0]))
+                db.q("DELETE FROM allowances WHERE name_key=?", (key_of(name),))
+    session["acct"] = phone
+    session.permanent = True
+    return redirect(url_for("index"))
+
+
+@app.post("/signout")
+def signout():
+    check_csrf()
+    session.pop("acct", None)
+    return redirect(url_for("index"))
 
 
 @app.get("/favicon.ico")
@@ -450,29 +532,30 @@ def qr_png():
 
 @app.post("/order")
 def order():
-    name = norm(request.form.get("name", ""))
+    check_csrf()
+    acct = current_account()
+    if not acct:
+        return render_template("index.html", signin_error="Please create an account or sign in first."), 401
     other = norm(request.form.get("other", ""))
     candy = other or DEFAULT_CANDY
     color = request.form.get("color", "Any")
     color = "" if other else (color if color in COLORS else "Any")
     label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
-    if not name or len(name) > 40:
-        return render_template("index.html", other=other, error="Please enter your name (up to 40 characters)."), 400
     if len(candy) > 40:
-        return render_template("index.html", name=name, other=other, error="Candy name is too long (max 40 characters)."), 400
+        return render_template("index.html", other=other, error="Candy name is too long (max 40 characters)."), 400
     if rate_limited("order", 15, 60):
-        return render_template("index.html", name=name, other=other, error="Slow down a little and try again in a minute."), 429
+        return render_template("index.html", other=other, error="Slow down a little and try again in a minute."), 429
 
-    nk, day = key_of(name), today()
+    day, phone, name = today(), acct["phone"], acct["name"]
     with _write_lock, DB() as db:
-        used = db.q("SELECT COUNT(*) FROM orders WHERE name_key=? AND day=?", (nk, day)).fetchone()[0]
-        limit = limit_for(db, nk)
+        used = db.q("SELECT COUNT(*) FROM orders WHERE phone=? AND day=?", (phone, day)).fetchone()[0]
+        limit = limit_for(db, phone)
         if used >= limit:
             return render_template(
-                "index.html", name=name, other=other,
+                "index.html", other=other,
                 error=f"Sorry {name}, you've already ordered your Jolly Rancher for today. Come back tomorrow!"), 429
-        db.q("INSERT INTO orders (name, name_key, candy, color, day, created_at) VALUES (?,?,?,?,?,?)",
-             (name, nk, candy, color, day, datetime.now(TZ).isoformat(timespec="seconds")))
+        db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at) VALUES (?,?,?,?,?,?,?)",
+             (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds")))
     return render_template("index.html", success=name, candy=label)
 
 
@@ -491,7 +574,6 @@ def admin_login():
             return render_template("login.html", error="Too many attempts. Wait a few minutes."), 429
         pw = request.form.get("password", "")
         if ADMIN_PASSWORD and hmac.compare_digest(pw.encode(), ADMIN_PASSWORD.encode()):
-            session.clear()
             session["admin"] = True
             session.permanent = True
             return redirect(url_for("admin"))
@@ -504,24 +586,45 @@ def admin_login():
 @app.post("/admin/logout")
 @admin_required
 def admin_logout():
-    session.clear()
+    session.pop("admin", None)
+    session.pop("csrf", None)
     return redirect(url_for("index"))
+
+
+def _hidden(status, fulfilled_at):
+    """Fulfilled orders drop off the admin list FULFILLED_TTL seconds after they were marked fulfilled."""
+    if status != "done" or not fulfilled_at:
+        return False
+    try:
+        return (datetime.now(TZ) - datetime.fromisoformat(fulfilled_at)).total_seconds() >= FULFILLED_TTL
+    except ValueError:
+        return False
 
 
 def load_admin_data():
     day = today()
     with DB() as db:
-        orders = db.q("SELECT id, name, created_at, status, day, candy, color FROM orders ORDER BY id DESC LIMIT 500").fetchall()
+        rows = db.q("SELECT id, name, created_at, status, day, candy, color, phone, fulfilled_at "
+                    "FROM orders ORDER BY id DESC LIMIT 500").fetchall()
         allow = db.q("""SELECT a.name_key, a.display_name, a.daily_limit,
-                        (SELECT COUNT(*) FROM orders o WHERE o.name_key=a.name_key AND o.day=?)
+                        (SELECT COUNT(*) FROM orders o WHERE o.day=? AND
+                           (o.phone=a.name_key OR (o.phone='' AND o.name_key=a.name_key)))
                         FROM allowances a ORDER BY a.display_name""", (day,)).fetchall()
+        accts = db.q("""SELECT c.phone, c.name, c.created_at,
+                        (SELECT COUNT(*) FROM orders o WHERE o.phone=c.phone AND o.day=?)
+                        FROM accounts c ORDER BY c.created_at DESC LIMIT 500""", (day,)).fetchall()
         dl = default_limit(db)
         today_count = db.q("SELECT COUNT(*) FROM orders WHERE day=?", (day,)).fetchone()[0]
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
         "backup": backup_text(),
-        "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5], color=r[6]) for r in orders],
-        "allowances": [dict(key=r[0], name=r[1], limit=r[2], used=r[3]) for r in allow],
+        "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5], color=r[6],
+                        phone=fmt_phone(r[7]), fulfilled_at=r[8])
+                   for r in rows if not _hidden(r[3], r[8])],
+        "allowances": [dict(key=r[0], name=r[1], limit=r[2], used=r[3],
+                            phone=fmt_phone(r[0]) if (r[0].isdigit() or r[0].startswith("+")) else "")
+                       for r in allow],
+        "accounts": [dict(phone=r[0], phone_fmt=fmt_phone(r[0]), name=r[1], created_at=r[2], today=r[3]) for r in accts],
     }
 
 
@@ -537,23 +640,68 @@ def admin_data():
     return jsonify(load_admin_data())
 
 
+def resolve_person(db, text):
+    """Admin typed a name or a phone number. Returns (limit_key, display_name, error)."""
+    text = norm(text)
+    if len(re.sub(r"\D", "", text)) >= 7 or text.startswith("+"):
+        phone, err = clean_phone(text)
+        if err:
+            return None, None, err
+        row = db.q("SELECT name FROM accounts WHERE phone=?", (phone,)).fetchone()
+        return phone, (row[0] if row else fmt_phone(phone)), None
+    rows = db.q("SELECT phone, name FROM accounts WHERE name_key=?", (key_of(text),)).fetchall()
+    if len(rows) == 1:
+        return rows[0][0], rows[0][1], None
+    if len(rows) > 1:
+        return None, None, f"More than one account is named {text}. Enter the phone number instead."
+    return None, None, f"No account named {text}. Enter their phone number instead."
+
+
 @app.post("/admin/limit")
 @admin_required
 def admin_set_limit():
-    name = norm(request.form.get("name", ""))
     try:
         limit = int(request.form.get("limit", ""))
     except ValueError:
         limit = -1
-    if not name or not (0 <= limit <= 100):
-        flash("Enter a name and a daily limit between 0 and 100.", "err")
+    if not norm(request.form.get("name", "")) or not (0 <= limit <= 100):
+        flash("Enter a name or phone number and a daily limit between 0 and 100.", "err")
         return redirect(url_for("admin"))
-    nk = key_of(name)
     with _write_lock, DB() as db:
+        key, name, err = resolve_person(db, request.form.get("name", ""))
+        if err:
+            flash(err, "err")
+            return redirect(url_for("admin"))
         db.q("""INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)
                 ON CONFLICT (name_key) DO UPDATE SET daily_limit=excluded.daily_limit,
-                display_name=excluded.display_name""", (nk, name, limit))
+                display_name=excluded.display_name""", (key, name, limit))
     flash(f"{name} can now order {limit} per day.", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/account/add")
+@admin_required
+def admin_add_account():
+    """Owner adds an account by hand (skips the real-name checks, e.g. for names the checks reject)."""
+    name = norm(request.form.get("name", ""))
+    phone, err = clean_phone(request.form.get("phone", ""))
+    if err or not (1 < len(name) <= 40):
+        flash(err or "Enter a name (2 to 40 characters).", "err")
+        return redirect(url_for("admin"))
+    with _write_lock, DB() as db:
+        db.q("""INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)
+                ON CONFLICT (phone) DO UPDATE SET name=excluded.name, name_key=excluded.name_key""",
+             (phone, name, key_of(name), datetime.now(TZ).isoformat(timespec="seconds")))
+    flash(f"Account saved for {name} ({fmt_phone(phone)}).", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/account/delete")
+@admin_required
+def admin_del_account():
+    with _write_lock, DB() as db:
+        db.q("DELETE FROM accounts WHERE phone=?", (request.form.get("phone", ""),))
+    flash("Account removed. They can sign up again; their past orders are kept.", "ok")
     return redirect(url_for("admin"))
 
 
@@ -587,7 +735,8 @@ def admin_default():
 def admin_status(oid):
     status = "done" if request.form.get("status") == "done" else "new"
     with _write_lock, DB() as db:
-        db.q("UPDATE orders SET status=? WHERE id=?", (status, oid))
+        db.q("UPDATE orders SET status=?, fulfilled_at=? WHERE id=?",
+             (status, datetime.now(TZ).isoformat(timespec="seconds") if status == "done" else "", oid))
     return redirect(url_for("admin"))
 
 
