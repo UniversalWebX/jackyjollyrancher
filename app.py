@@ -373,6 +373,20 @@ def _mark_dirty(resp):
     return resp
 
 
+def save_check():
+    """Save to GitHub right now and report honestly. Returns '' when the data is safely backed up."""
+    if not GH_ON:
+        return (" WARNING: backup is OFF (no GITHUB_TOKEN / GITHUB_REPO), so this is only kept until the "
+                "site restarts.")
+    try:
+        _dirty.clear()
+        push_now()
+        return ""
+    except Exception as e:
+        _dirty.set()
+        return f" WARNING: NOT saved to GitHub yet, it will be lost if the site restarts. {e}"
+
+
 def backup_text():
     if not GH_ON:
         return "Backup: off (set GITHUB_TOKEN and GITHUB_REPO to keep data across restarts)"
@@ -953,8 +967,9 @@ def admin_roster():
         return redirect(url_for("admin"))
     with _write_lock, DB() as db:
         put_setting(db, "roster", "\n".join(names))
+    w = save_check()
     flash(f"Class list saved: {len(names)} names. Only these people can create accounts "
-          "(existing accounts keep working).", "ok")
+          "(existing accounts keep working)." + (w or " Backed up to GitHub."), "err" if w else "ok")
     return redirect(url_for("admin"))
 
 
@@ -1030,7 +1045,9 @@ def admin_schedule():
     else:
         with _write_lock, DB() as db:
             put_setting(db, "schedule_pdf", base64.b64encode(data).decode())
-        flash("Schedule PDF saved. Signed-in students can now open it from the order form.", "ok")
+        w = save_check()
+        flash("Schedule PDF saved. Signed-in students can now open it from the order form."
+              + (w or " Backed up to GitHub."), "err" if w else "ok")
     return redirect(url_for("admin"))
 
 
