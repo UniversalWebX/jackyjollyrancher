@@ -113,6 +113,17 @@
 {% endif %}
 
 <script>
+// The Jolly Rancher color you pick becomes the site's theme, and is remembered for next time.
+const THEMES = {Any: ['#e5484d', '#c93a3f', '#f6f7f9'], Blue: ['#2b7de9', '#1f63c0', '#f1f6fd'], Red: ['#e5262b', '#bd1c20', '#fdf3f3'],
+  Green: ['#2fb344', '#238a34', '#f1faf3'], Purple: ['#8b4fd8', '#6f3bb3', '#f6f1fd'], Pink: ['#ec4899', '#c9327d', '#fdf1f7']};
+function applyTheme(c) {
+  const t = THEMES[c] || THEMES.Any, r = document.documentElement.style;
+  r.setProperty('--accent', t[0]); r.setProperty('--accent-d', t[1]); r.setProperty('--bg', t[2]);
+  r.setProperty('--ring', t[0] + '26');
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t[2];
+}
+const savedColor = (() => { try { return localStorage.getItem('jrColor'); } catch (e) { return null; } })();
+applyTheme(savedColor);
 {% if popup %}
 {
   const d = document.getElementById('errDialog');
@@ -139,13 +150,18 @@ if (jr) {
     colorBox.style.display = on ? '' : 'none';
   };
   const pick = c => {
-    colorInput.value = c; colorName.textContent = c === 'Any' ? 'Any color' : c;
+    colorInput.value = c; colorName.textContent = c === 'Any' ? 'Any color' : c; applyTheme(c);
     swatches.forEach(b => { const on = b.dataset.color === c; b.classList.toggle('selected', on); b.setAttribute('aria-checked', on); });
   };
-  swatches.forEach(b => b.addEventListener('click', () => { if (!b.disabled) pick(b.dataset.color); }));
+  swatches.forEach(b => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    pick(b.dataset.color);
+    try { localStorage.setItem('jrColor', b.dataset.color); } catch (e) {}
+  }));
   const firstOk = swatches.find(b => !b.disabled);
-  if (firstOk) { if (colorInput.value !== firstOk.dataset.color) pick(firstOk.dataset.color); }
-  else { jr.disabled = true; }
+  const want = swatches.find(b => !b.disabled && b.dataset.color === savedColor) || firstOk;
+  if (want) pick(want.dataset.color);
+  else { jr.disabled = true; applyTheme('Any'); }
   jr.addEventListener('click', () => { other.value = ''; sync(); });
   other.addEventListener('input', sync);
   sync();
