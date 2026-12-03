@@ -10,7 +10,7 @@
     </form>
   </div>
 
-  <p class="muted" id="backup">{{ backup }}</p>
+  <p class="muted" id="backup" {% if "problem" in backup or "off" in backup %}style="color:#9b1c1f;font-weight:700"{% endif %}>{{ backup }}</p>
   <p class="muted" id="verify" style="margin-top:-8px">{{ verify }}</p>
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
