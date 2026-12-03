@@ -5,7 +5,7 @@
   <h1>Order a Jolly Rancher from Jacky</h1>
   <p class="muted">One per person, per day.</p>
 
-  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if price %} Remember: that's {{ '$2.50' if price == 250 else price ~ ' cents' }} ({{ "custom candy" if price == 250 else "any color" if price == 10 else "you chose a color" }}) (we need to make money sorry){% endif %}</div>{% endif %}
+  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if price %} Remember: that's {{ '$3.00' if price == 300 else price ~ ' cents' }} ({{ "custom candy" if price == 300 else "any color" if price == 10 else "you chose a color" }}) (we need to make money sorry){% endif %}</div>{% endif %}
   {% set popup = error or signin_error %}
   {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
@@ -70,7 +70,7 @@
 
     <input id="other" name="other" type="text" maxlength="40" value="{{ other or '' }}"
            placeholder="Or type a different candy" style="margin-top:16px">
-    <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher. <strong>Custom candy costs $2.50.</strong></p>
+    <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher. <strong>Custom candy costs $3.00.</strong></p>
     <div style="margin-top:18px"><label for="pickup">When and Where to collect candy</label></div>
     <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
     <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>
