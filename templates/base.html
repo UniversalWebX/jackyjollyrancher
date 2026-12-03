@@ -26,7 +26,7 @@
   input:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
   button{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 16px;font-size:.95rem;font-weight:600;border-radius:10px;transition:background .15s,transform .05s}
   button:hover{background:#f1f3f7}button:active{transform:translateY(1px)}
-  button.primary,.card>form>button.primary,button[type=submit].primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.primary,button[type=submit].primary{background:var(--accent);border-color:var(--accent);color:#fff}
   button.primary:hover{background:var(--accent-d)}
   button.sm{padding:5px 10px;font-size:.82rem;border-radius:8px}
   button.full{width:100%;margin-top:14px;padding:12px}
@@ -56,7 +56,7 @@
   .swatch.any{background:conic-gradient(#3b82f6,#ef4444,#22c55e,#a855f7,#f97316,#ec4899,#3b82f6)}
   .swatch.selected{box-shadow:0 0 0 3px var(--ink)}
   .swatch:hover{transform:scale(1.07)}
-  .swatch.gone{opacity:.35;cursor:not-allowed;}
+  .swatch.gone{opacity:.35;cursor:not-allowed}
   .swatch.gone::after{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:3px;background:#444;transform:rotate(45deg);border-radius:2px}
   .swatch.gone:hover{transform:none}
   button:disabled{opacity:.5;cursor:not-allowed}
@@ -67,7 +67,7 @@
   a.btn{display:inline-block;text-decoration:none;border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 16px;font-size:.95rem;font-weight:600;border-radius:10px}
   a.btn:hover{background:#f1f3f7}
   .hr{border:0;border-top:1px solid var(--line);margin:20px 0}
-  @media(max-width:600px){th:nth-child(3),td:nth-child(3){display:none}}
+  @media(max-width:600px){th,td{padding:8px 5px;font-size:.85rem}.wrap.wide{padding:20px 10px}}
 </style>
 </head>
 <body>{% block body %}{% endblock %}</body>
