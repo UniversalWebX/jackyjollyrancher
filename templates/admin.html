@@ -45,9 +45,12 @@
   </div>
 
   <div class="card">
-    <h2>Jolly Rancher colors</h2>
-    <p class="muted" style="margin-top:0">Mark a color out of stock and customers see it crossed out and can't order it.</p>
-    <div id="stock" class="row"></div>
+    <h2>Candy &amp; color stock</h2>
+    <p class="muted" style="margin-top:0">Mark a candy or a Jolly Rancher color out of stock and customers see it greyed out and can't order it.</p>
+    <strong>Candy</strong>
+    <div id="candyStock" class="row" style="margin:6px 0 14px"></div>
+    <strong>Jolly Rancher colors</strong>
+    <div id="stock" class="row" style="margin-top:6px"></div>
   </div>
 
   <div class="card">
@@ -148,6 +151,10 @@ function render(d){
       ${btn(`/admin/order/${o.id}/delete`, {}, 'Delete', '')}</td></tr>`;
   }).join('');
   document.getElementById('rosterN') && (document.getElementById('rosterN').textContent = d.roster_n);
+  document.getElementById('candyStock').innerHTML = d.candy_stock.map(s =>
+    `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.candy)}</strong>
+     <span class="pill ${s.out ? 'new' : 'done'}">${s.out ? 'OUT OF STOCK' : 'in stock'}</span>
+     ${btn('/admin/stock', {candy: s.candy, out: s.out ? '0' : '1'}, s.out ? 'Back in stock' : 'Mark out of stock', '')}</div>`).join('');
   document.getElementById('stock').innerHTML = d.stock.map(s =>
     `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.color)}</strong>
      <span class="pill ${s.out ? 'new' : 'done'}">${s.out ? 'OUT OF STOCK' : 'in stock'}</span>
@@ -168,7 +175,7 @@ function render(d){
 async function refresh(){
   try { const r = await fetch('/admin/data', {credentials:'same-origin'}); if (r.ok) render(await r.json()); } catch(e){}
 }
-render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts, 'stock': stock, 'blocks': blocks, 'roster_n': roster_n, 'has_pdf': has_pdf}|tojson }});
+render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts, 'stock': stock, 'candy_stock': candy_stock, 'blocks': blocks, 'roster_n': roster_n, 'has_pdf': has_pdf}|tojson }});
 setInterval(refresh, 10000);
 
 // ---- chat ----

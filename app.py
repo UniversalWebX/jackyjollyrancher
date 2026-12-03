@@ -45,6 +45,7 @@ if USE_PG:
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
 COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
+CANDIES = [DEFAULT_CANDY, "Jolly Rancher gummies", "Rockets", "Aero", "Gum"]   # one-tap choices; each can be marked out of stock
 # --- real phone check: a texted code (Twilio Verify). Off unless all three variables are set. ---
 TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
 TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
@@ -479,6 +480,10 @@ def out_of_stock(db):
     return [c for c in get_setting(db, "out_of_stock").split(",") if c in COLORS and c != "Any"]
 
 
+def candies_out(db):
+    return [c for c in CANDIES if c in get_setting(db, "out_of_candy").split("|")]
+
+
 def blocklist(db):
     try:
         return json.loads(get_setting(db, "blocklist", "[]"))
@@ -627,10 +632,10 @@ def inject_common():
     pend = session.get("pending")
     if request.endpoint in ("index", "order", "signin", "verify"):
         with DB() as db:
-            out, has_pdf = out_of_stock(db), bool(get_setting(db, "schedule_pdf"))
+            out, has_pdf, cout = out_of_stock(db), bool(get_setting(db, "schedule_pdf")), candies_out(db)
     else:
-        out, has_pdf = [], False
-    return {"colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf,
+        out, has_pdf, cout = [], False, []
+    return {"colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "candies": CANDIES, "candy_out": cout,
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "pending_phone": fmt_phone(pend["phone"]) if pend else None,
             "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
@@ -1045,9 +1050,11 @@ def order():
     other = norm(request.form.get("other", ""))
     pickup = norm(request.form.get("pickup", ""))
     ctx = dict(other=other, pickup=pickup)
-    candy = other or DEFAULT_CANDY
+    choice = request.form.get("candy", DEFAULT_CANDY)
+    choice = choice if choice in CANDIES else DEFAULT_CANDY
+    candy = other or choice
     color = request.form.get("color", "Any")
-    color = "" if other else (color if color in COLORS else "Any")
+    color = "" if (other or choice != DEFAULT_CANDY) else (color if color in COLORS else "Any")
     label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
     if len(candy) > 40:
         return render_template("index.html", error="Candy name is too long (max 40 characters).", **ctx), 400
@@ -1063,6 +1070,8 @@ def order():
         if is_blocked(db, phone, name):
             return render_template("index.html", error=BLOCKED_MSG, **ctx), 403
         out = out_of_stock(db)
+        if not other and choice in candies_out(db):
+            return render_template("index.html", error=f"Sorry, {choice} is out of stock right now. Pick something else.", **ctx), 409
         if color and color != "Any" and color in out:
             return render_template("index.html", error=f"Sorry, {color} Jolly Ranchers are out of stock. Pick another color.", **ctx), 409
         if color == "Any" and all(c in out for c in COLORS if c != "Any"):
@@ -1133,7 +1142,7 @@ def load_admin_data():
                         (SELECT COUNT(*) FROM orders o WHERE o.phone=c.phone AND o.day=?)
                         FROM accounts c ORDER BY c.created_at DESC LIMIT 500""", (day,)).fetchall()
         dl = default_limit(db)
-        out, blocks = out_of_stock(db), blocklist(db)
+        out, blocks, cout = out_of_stock(db), blocklist(db), candies_out(db)
         roster_n, has_pdf = len(roster_list(db)), bool(get_setting(db, "schedule_pdf"))
         blocked_accts = {r[0] for r in accts if is_blocked(db, r[0], r[1])}
         today_count = db.q("SELECT COUNT(*) FROM orders WHERE day=?", (day,)).fetchone()[0]
@@ -1141,6 +1150,7 @@ def load_admin_data():
         "day": day, "default_limit": dl, "today_count": today_count,
         "backup": backup_text(), "roster_n": roster_n, "has_pdf": has_pdf,
         "stock": [dict(color=c, out=c in out) for c in COLORS if c != "Any"],
+        "candy_stock": [dict(candy=c, out=c in cout) for c in CANDIES],
         "blocks": [dict(i=i, type=b["t"], label=b["label"]) for i, b in enumerate(blocks)],
         "verify": ("Phone check: texted codes ON (%d of %d texts used today)" % (
                        _sms_budget["n"] if _sms_budget["day"] == day else 0, SMS_DAILY_CAP)) if VERIFY_ON
@@ -1282,10 +1292,19 @@ def admin_roster():
 @app.post("/admin/stock")
 @admin_required
 def admin_stock():
-    color = request.form.get("color", "")
+    color, candy = request.form.get("color", ""), request.form.get("candy", "")
+    make_out = request.form.get("out") == "1"
+    if candy:                                   # a whole candy type (Rockets, Aero, ...)
+        if candy not in CANDIES:
+            abort(400)
+        with _write_lock, DB() as db:
+            cur = set(candies_out(db))
+            (cur.add if make_out else cur.discard)(candy)
+            put_setting(db, "out_of_candy", "|".join(c for c in CANDIES if c in cur))
+        flash(f"{candy} is now {'OUT OF STOCK' if make_out else 'back in stock'}.", "ok")
+        return redirect(url_for("admin"))
     if color not in COLORS or color == "Any":
         abort(400)
-    make_out = request.form.get("out") == "1"
     with _write_lock, DB() as db:
         cur = set(out_of_stock(db))
         (cur.add if make_out else cur.discard)(color)
