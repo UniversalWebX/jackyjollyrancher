@@ -176,6 +176,8 @@ def _gh(method, path, body=None):
             return e.code, json.loads(raw)
         except Exception:
             return e.code, None
+    except urllib.error.URLError as e:
+        return 0, {"message": f"cannot reach GitHub ({e.reason})"}
 
 
 def _ensure_branch():
@@ -329,7 +331,10 @@ def push_now():
             if code not in (409, 422):
                 break
             time.sleep(1)
-        raise RuntimeError(f"Saving backup failed ({code}).")
+        why = (res or {}).get("message", "") if isinstance(res, dict) else ""
+        hint = (" The token can read but not write: give it Contents: Read and write on the data repo."
+                if code in (401, 403, 404) else "")
+        raise RuntimeError(f"Saving backup failed ({code}{': ' + why if why else ''}).{hint}")
 
 
 def _backup_worker():
@@ -379,10 +384,12 @@ def save_check():
         return (" WARNING: backup is OFF (no GITHUB_TOKEN / GITHUB_REPO), so this is only kept until the "
                 "site restarts.")
     try:
-        _dirty.clear()
-        push_now()
+        with _push_lock:
+            _dirty.clear()
+            push_now()
         return ""
     except Exception as e:
+        backup_state["error"] = str(e)
         _dirty.set()
         return f" WARNING: NOT saved to GitHub yet, it will be lost if the site restarts. {e}"
 
