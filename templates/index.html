@@ -5,7 +5,7 @@
   <h1>Order a Jolly Rancher from Jacky</h1>
   <p class="muted">One per person, per day.</p>
 
-  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if price %} Remember: that's {{ '$3.00' if price == 300 else price ~ ' cents' }} ({{ "custom candy" if price == 300 else "any color" if price == 10 else "you chose a color" }}) (we need to make money sorry){% endif %}</div>{% endif %}
+  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if price %} Remember: that's {{ price_text }} ({{ price_why }}) (we need to make money sorry){% endif %}</div>{% endif %}
   {% set popup = error or signin_error %}
   {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
@@ -48,13 +48,11 @@
   <form class="card" id="orderForm" method="post" action="/order" style="text-align:left">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <div style="margin-top:18px"><label>Candy</label></div>
-    <input type="hidden" name="candy" id="candy" value="Jolly Rancher">
-    <div id="candyBtns" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 10px">
-      {% for c in candies %}
-      <button type="button" class="choice cbtn{{ ' wide' if loop.first else '' }}" data-candy="{{ c }}" aria-pressed="false"
-              style="margin:0{{ ';grid-column:1/-1' if loop.first else '' }}" {% if c in candy_out %}disabled{% endif %}>{{ c }}{% if c in candy_out %} (out of stock){% endif %}</button>
+    <select name="candy" id="candy" style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid #d2d7e2;border-radius:10px;background:#fff;color:var(--ink);margin:8px 0 4px">
+      {% for name, cents in menu %}
+      <option value="{{ name }}" data-cents="{{ cents or '' }}" {% if name in candy_out %}disabled{% endif %}>{{ name }}{% if cents %} - {{ '$%.2f' % (cents / 100) if cents >= 100 else cents ~ ' cents' }}{% endif %}{% if name in candy_out %} (out of stock){% endif %}</option>
       {% endfor %}
-    </div>
+    </select>
 
     <div id="colorBox">
       <label>Color</label>
@@ -260,13 +258,12 @@ if (schedBtn) {
 }
 const other = document.getElementById('other'), candyInput = document.getElementById('candy');
 if (candyInput) {
-  const cbtns = [...document.querySelectorAll('.cbtn')];
   const colorBox = document.getElementById('colorBox'), colorInput = document.getElementById('color');
   const colorName = document.getElementById('colorName'), swatches = [...document.querySelectorAll('.swatch')];
   const sync = () => {
     const typed = !!other.value.trim(), c = candyInput.value;
-    cbtns.forEach(b => { const on = !typed && b.dataset.candy === c; b.classList.toggle('selected', on); b.setAttribute('aria-pressed', on); });
     colorBox.style.display = (!typed && c === 'Jolly Rancher') ? '' : 'none';
+    candyInput.style.opacity = typed ? .5 : 1;
   };
   const pick = c => {
     colorInput.value = c; colorName.textContent = c === 'Any' ? 'Any color' : c; applyTheme(c);
@@ -280,9 +277,11 @@ if (candyInput) {
   const firstOk = swatches.find(b => !b.disabled);
   const want = swatches.find(b => !b.disabled && b.dataset.color === savedColor) || firstOk;
   if (want) pick(want.dataset.color); else applyTheme('Any');
-  cbtns.forEach(b => b.addEventListener('click', () => { if (b.disabled) return; other.value = ''; candyInput.value = b.dataset.candy; sync(); }));
-  const firstCandy = cbtns.find(b => !b.disabled);
-  if (firstCandy) candyInput.value = firstCandy.dataset.candy;
+  // Jolly Rancher stays the default; if it is out of stock, start on the first thing that is available.
+  if (candyInput.selectedOptions[0] && candyInput.selectedOptions[0].disabled) {
+    const o = [...candyInput.options].find(o => !o.disabled); if (o) candyInput.value = o.value;
+  }
+  candyInput.addEventListener('change', () => { other.value = ''; sync(); });
   other.addEventListener('input', sync);
   sync();
 }

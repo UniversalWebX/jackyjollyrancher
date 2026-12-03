@@ -45,7 +45,23 @@ if USE_PG:
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
 COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
-CANDIES = [DEFAULT_CANDY, "Jolly Rancher gummies", "Rockets", "Aero", "Gum"]   # one-tap choices; each can be marked out of stock
+# Menu: (name, price in cents). Jolly Rancher has no fixed price here because it depends on the color (10c any / 25c chosen).
+# Every item can be marked out of stock in the admin panel. Prices of the extras were set at roughly 1.5x-2x store cost.
+MENU = [
+    (DEFAULT_CANDY, None),
+    ("Jolly Rancher gummies (mini pack)", 50),
+    ("Rockets", 75),
+    ("Aero", 50),
+    ("Gum (1 piece)", 25),
+    ("Gum (whole pack)", 225),
+    ("Sour Patch Kids (handful)", 125),
+    ("Maynards Fuzzy Peach (handful)", 125),
+    ("Hershey milk chocolate bar", 150),
+    ("Skor bar", 150),
+    ("Chocolate toonies", 175),
+]
+CANDIES = [n for n, _ in MENU]
+CANDY_PRICE = dict(MENU)
 # --- real phone check: a texted code (Twilio Verify). Off unless all three variables are set. ---
 TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
 TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
@@ -635,7 +651,7 @@ def inject_common():
             out, has_pdf, cout = out_of_stock(db), bool(get_setting(db, "schedule_pdf")), candies_out(db)
     else:
         out, has_pdf, cout = [], False, []
-    return {"colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "candies": CANDIES, "candy_out": cout,
+    return {"colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": MENU, "candies": CANDIES, "candy_out": cout,
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "pending_phone": fmt_phone(pend["phone"]) if pend else None,
             "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
@@ -1084,7 +1100,10 @@ def order():
                 **ctx), 429
         db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
              (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
-    return render_template("index.html", success=name, candy=label, price=(300 if other else 10 if color == "Any" else 25 if color else 0))
+    cents = 300 if other else 10 if color == "Any" else 25 if color else (CANDY_PRICE.get(candy) or 0)
+    why = "custom candy" if other else "any color" if color == "Any" else "you chose a color" if color else candy
+    return render_template("index.html", success=name, candy=label, price=cents,
+                           price_text=(f"${cents / 100:.2f}" if cents >= 100 else f"{cents} cents"), price_why=why)
 
 
 @app.get("/healthz")
