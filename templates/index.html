@@ -48,7 +48,13 @@
   <form class="card" id="orderForm" method="post" action="/order" style="text-align:left">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <div style="margin-top:18px"><label>Candy</label></div>
-    <button type="button" id="jr" class="choice selected" aria-pressed="true">Jolly Rancher</button>
+    <input type="hidden" name="candy" id="candy" value="Jolly Rancher">
+    <div id="candyBtns" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 10px">
+      {% for c in candies %}
+      <button type="button" class="choice cbtn{{ ' wide' if loop.first else '' }}" data-candy="{{ c }}" aria-pressed="false"
+              style="margin:0{{ ';grid-column:1/-1' if loop.first else '' }}" {% if c in candy_out %}disabled{% endif %}>{{ c }}{% if c in candy_out %} (out of stock){% endif %}</button>
+      {% endfor %}
+    </div>
 
     <div id="colorBox">
       <label>Color</label>
@@ -70,7 +76,7 @@
 
     <input id="other" name="other" type="text" maxlength="40" value="{{ other or '' }}"
            placeholder="Or type a different candy" style="margin-top:16px">
-    <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher. <strong>Custom candy costs $3.00.</strong></p>
+    <p class="muted" style="margin:6px 0 0">Leave the box empty to order the candy selected above. <strong>Custom candy costs $3.00.</strong></p>
     <div style="margin-top:18px"><label for="pickup">When and Where to collect candy</label></div>
     <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
     <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>
@@ -252,14 +258,15 @@ if (schedBtn) {
   document.getElementById('schedClose').addEventListener('click', () => sd.close());
   sd.addEventListener('click', e => { if (e.target === sd) sd.close(); });
 }
-const jr = document.getElementById('jr'), other = document.getElementById('other');
-if (jr) {
+const other = document.getElementById('other'), candyInput = document.getElementById('candy');
+if (candyInput) {
+  const cbtns = [...document.querySelectorAll('.cbtn')];
   const colorBox = document.getElementById('colorBox'), colorInput = document.getElementById('color');
   const colorName = document.getElementById('colorName'), swatches = [...document.querySelectorAll('.swatch')];
   const sync = () => {
-    const on = !other.value.trim();
-    jr.classList.toggle('selected', on); jr.setAttribute('aria-pressed', on);
-    colorBox.style.display = on ? '' : 'none';
+    const typed = !!other.value.trim(), c = candyInput.value;
+    cbtns.forEach(b => { const on = !typed && b.dataset.candy === c; b.classList.toggle('selected', on); b.setAttribute('aria-pressed', on); });
+    colorBox.style.display = (!typed && c === 'Jolly Rancher') ? '' : 'none';
   };
   const pick = c => {
     colorInput.value = c; colorName.textContent = c === 'Any' ? 'Any color' : c; applyTheme(c);
@@ -272,9 +279,10 @@ if (jr) {
   }));
   const firstOk = swatches.find(b => !b.disabled);
   const want = swatches.find(b => !b.disabled && b.dataset.color === savedColor) || firstOk;
-  if (want) pick(want.dataset.color);
-  else { jr.disabled = true; applyTheme('Any'); }
-  jr.addEventListener('click', () => { other.value = ''; sync(); });
+  if (want) pick(want.dataset.color); else applyTheme('Any');
+  cbtns.forEach(b => b.addEventListener('click', () => { if (b.disabled) return; other.value = ''; candyInput.value = b.dataset.candy; sync(); }));
+  const firstCandy = cbtns.find(b => !b.disabled);
+  if (firstCandy) candyInput.value = firstCandy.dataset.candy;
   other.addEventListener('input', sync);
   sync();
 }
