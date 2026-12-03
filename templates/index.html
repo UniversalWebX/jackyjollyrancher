@@ -5,7 +5,7 @@
   <h1>Order a Jolly Rancher from Jacky</h1>
   <p class="muted">One per person, per day.</p>
 
-  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if price %} Remember: that's {{ price }} cents ({{ "any color" if price == 10 else "you chose a color" }}) (we need to make money sorry){% endif %}</div>{% endif %}
+  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if price %} Remember: that's {{ '$2.50' if price == 250 else price ~ ' cents' }} ({{ "custom candy" if price == 250 else "any color" if price == 10 else "you chose a color" }}) (we need to make money sorry){% endif %}</div>{% endif %}
   {% set popup = error or signin_error %}
   {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
@@ -70,7 +70,7 @@
 
     <input id="other" name="other" type="text" maxlength="40" value="{{ other or '' }}"
            placeholder="Or type a different candy" style="margin-top:16px">
-    <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher.</p>
+    <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher. <strong>Custom candy costs $2.50.</strong></p>
     <div style="margin-top:18px"><label for="pickup">When and Where to collect candy</label></div>
     <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
     <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>
@@ -78,6 +78,16 @@
     <button type="submit" class="primary full">Submit order</button>
     <p class="muted" style="margin:8px 0 0;text-align:center">Press the button to order. Enter in a text box won't submit.</p>
   </form>
+
+  <details class="card" id="chat" style="text-align:left">
+    <summary style="cursor:pointer;font-weight:700">Chat with Jacky <span id="chatBadge" class="pill new" style="display:none"></span></summary>
+    <p class="muted" style="margin:8px 0">Only you and the admins can see this chat.</p>
+    <div id="chatLog" style="max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:8px;background:#fff"></div>
+    <div class="row" style="margin-top:8px;flex-wrap:nowrap">
+      <input id="chatText" type="text" maxlength="500" placeholder="Type a message" autocomplete="off" style="flex:1;margin:0">
+      <button type="button" class="primary" id="chatSend">Send</button>
+    </div>
+  </details>
   {% endif %}
 
   <div class="tools">
@@ -132,6 +142,52 @@ applyTheme(savedColor);
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
   d.showModal();
 }
+{% endif %}
+{% if account %}
+(() => {
+  const box = document.getElementById('chat'), log = document.getElementById('chatLog'), txt = document.getElementById('chatText'),
+        badge = document.getElementById('chatBadge'), send = document.getElementById('chatSend');
+  let lastId = -1;
+  const draw = msgs => {
+    if (!msgs.length) { log.innerHTML = '<p class="muted" style="margin:4px">No messages yet. Say hi!</p>'; return; }
+    const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30 || lastId < 0;
+    log.textContent = '';
+    msgs.forEach(m => {
+      const mine = m.sender === 'user', d = document.createElement('div');
+      d.style.cssText = 'margin:4px 0;display:flex;flex-direction:column;align-items:' + (mine ? 'flex-end' : 'flex-start');
+      const b = document.createElement('div');
+      b.textContent = m.body;
+      b.style.cssText = 'max-width:85%;padding:6px 10px;border-radius:12px;white-space:pre-wrap;word-break:break-word;' +
+        (mine ? 'background:var(--accent);color:#fff' : 'background:#eef0f4');
+      const t = document.createElement('span'); t.className = 'muted'; t.style.fontSize = '11px';
+      t.textContent = (mine ? 'You' : 'Admin') + ' · ' + new Date(m.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+      d.append(b, t); log.append(d);
+    });
+    lastId = msgs[msgs.length - 1].id;
+    if (stick) log.scrollTop = log.scrollHeight;
+  };
+  const load = async () => {
+    try {
+      if (box.open) { const r = await fetch('/chat?open=1', {credentials: 'same-origin'}); if (r.ok) { const j = await r.json(); draw(j.messages); badge.style.display = 'none'; } }
+      else { const r = await fetch('/chat', {credentials: 'same-origin'}); if (r.ok) { const j = await r.json(); badge.textContent = j.unread + ' new'; badge.style.display = j.unread ? '' : 'none'; } }
+    } catch (e) {}
+  };
+  box.addEventListener('toggle', () => { if (box.open) load(); });
+  const post = async () => {
+    const body = txt.value.trim(); if (!body) return;
+    send.disabled = true;
+    try {
+      const r = await fetch('/chat/send', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF': {{ csrf_token()|tojson }}, 'Content-Type': 'application/x-www-form-urlencoded'}, body: 'body=' + encodeURIComponent(body)});
+      const j = await r.json();
+      if (r.ok) { txt.value = ''; lastId = -1; draw(j.messages); }
+      else { document.getElementById('errText').textContent = j.error || 'Could not send.'; document.getElementById('errDialog').showModal(); }
+    } catch (e) {}
+    send.disabled = false; txt.focus();
+  };
+  send.addEventListener('click', post);
+  txt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); post(); } });
+  load(); setInterval(() => { if (!document.hidden) load(); }, 6000);
+})();
 {% endif %}
 const schedBtn = document.getElementById('schedBtn');
 if (schedBtn) {
