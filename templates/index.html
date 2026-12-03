@@ -5,7 +5,7 @@
   <h1>Order a Jolly Rancher from Jacky</h1>
   <p class="muted">One per person, per day.</p>
 
-  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if paid_color %} Remember: choosing a color costs 10 cents (we need to make money sorry){% endif %}</div>{% endif %}
+  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if price %} Remember: that's {{ price }} cents ({{ "any color" if price == 10 else "you chose a color" }}) (we need to make money sorry){% endif %}</div>{% endif %}
   {% set popup = error or signin_error %}
   {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
@@ -52,7 +52,7 @@
 
     <div id="colorBox">
       <label>Color</label>
-      <p class="muted" style="margin:2px 0 0"><strong>Choosing a color costs 10 cents.</strong> "Any color" is free.</p>
+      <p class="muted" style="margin:2px 0 0"><strong>"Any color" costs 10 cents. Choosing a specific color costs 25 cents.</strong></p>
       <div class="swatches" role="radiogroup" aria-label="Jolly Rancher color">
         {% for c in colors %}
         {% set gone = (c in out) or (c == 'Any' and all_out) %}

@@ -779,7 +779,7 @@ def order():
                 **ctx), 429
         db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
              (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
-    return render_template("index.html", success=name, candy=label, paid_color=bool(color and color != "Any"))
+    return render_template("index.html", success=name, candy=label, price=(10 if color == "Any" else 25 if color else 0))
 
 
 @app.get("/healthz")
