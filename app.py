@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 from zoneinfo import ZoneInfo
 
@@ -136,6 +136,15 @@ def init_db():
             daily_limit INTEGER NOT NULL)""")
         db.q("""CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
+        # chat between each account and the admins; seen = the *other* side has read it
+        db.q(f"""CREATE TABLE IF NOT EXISTS messages (
+            id {pk},
+            phone TEXT NOT NULL,
+            sender TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            seen INTEGER NOT NULL DEFAULT 0)""")
+        db.q("CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(phone, id)")
 
 
 init_db()
@@ -216,6 +225,8 @@ def snapshot():
             "allowances": [list(r) for r in db.q(
                 "SELECT name_key, display_name, daily_limit FROM allowances ORDER BY name_key").fetchall()],
             "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
+            "messages": [list(r) for r in db.q(
+                "SELECT id, phone, sender, body, created_at, seen FROM messages ORDER BY id").fetchall()],
             "accounts": [list(r) for r in db.q(
                 "SELECT phone, name, name_key, created_at FROM accounts ORDER BY phone").fetchall()],
         }
@@ -227,7 +238,8 @@ def _valid(data):
                 and all(len(r) in (7, 8, 10, 11) for r in data.get("orders", []))
                 and all(len(r) == 4 for r in data.get("accounts", []))
                 and all(len(r) == 3 for r in data.get("allowances", []))
-                and all(len(r) == 2 for r in data.get("settings", [])))
+                and all(len(r) == 2 for r in data.get("settings", []))
+                and all(len(r) == 6 for r in data.get("messages", [])))
     except TypeError:
         return False
 
@@ -235,19 +247,22 @@ def _valid(data):
 def replace_all(data):
     """Replace the whole database with the contents of the backup file (all-or-nothing)."""
     with _write_lock, DB() as db:
-        for t in ("orders", "allowances", "settings") + (("accounts",) if "accounts" in data else ()):
+        for t in ("orders", "allowances", "settings") + (("accounts",) if "accounts" in data else ()) + (("messages",) if "messages" in data else ()):
             db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
             r = list(r) + [""] * (11 - len(r))     # older backup files lack the color/phone/fulfilled_at/pickup columns
             db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at, pickup) VALUES (?,?,?,?,?,?,?,?,?,?,?)", r)
         for r in data.get("accounts", []):
             db.q("INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)", r)
+        for r in data.get("messages", []):
+            db.q("INSERT INTO messages (id, phone, sender, body, created_at, seen) VALUES (?,?,?,?,?,?)", r)
         for r in data.get("allowances", []):
             db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", r)
         for r in data.get("settings", []):
             db.q("INSERT INTO settings (key, value) VALUES (?,?)", r)
         if USE_PG:
             db.q("SELECT setval(pg_get_serial_sequence('orders','id'), COALESCE((SELECT MAX(id) FROM orders),0)+1, false)")
+            db.q("SELECT setval(pg_get_serial_sequence('messages','id'), COALESCE((SELECT MAX(id) FROM messages),0)+1, false)")
 
 
 def _hash(data):
@@ -726,6 +741,96 @@ def favicon():
 
 
 
+# ---------- chat: each account has one private thread with the admins ----------
+MAX_MSG, KEEP_MSGS, KEEP_DAYS = 500, 200, 30
+
+
+def _msgs(db, phone):
+    return [dict(id=r[0], sender=r[1], body=r[2], at=r[3]) for r in db.q(
+        "SELECT id, sender, body, created_at FROM messages WHERE phone=? ORDER BY id DESC LIMIT 100", (phone,)).fetchall()][::-1]
+
+
+def _add_message(db, phone, sender, body):
+    now = datetime.now(TZ)
+    db.q("INSERT INTO messages (phone, sender, body, created_at) VALUES (?,?,?,?)",
+         (phone, sender, body, now.isoformat(timespec="seconds")))
+    db.q("DELETE FROM messages WHERE phone=? AND id NOT IN "
+         "(SELECT id FROM messages WHERE phone=? ORDER BY id DESC LIMIT ?)", (phone, phone, KEEP_MSGS))
+    db.q("DELETE FROM messages WHERE created_at < ?", ((now - timedelta(days=KEEP_DAYS)).isoformat(timespec="seconds"),))
+
+
+@app.get("/chat")
+def chat_get():
+    acct = current_account()
+    if not acct:
+        abort(403)
+    with DB() as db:
+        if request.args.get("open") != "1":          # cheap poll: just the unread count
+            n = db.q("SELECT COUNT(*) FROM messages WHERE phone=? AND sender='admin' AND seen=0", (acct["phone"],)).fetchone()[0]
+            return jsonify(unread=n)
+        db.q("UPDATE messages SET seen=1 WHERE phone=? AND sender='admin' AND seen=0", (acct["phone"],))
+        return jsonify(unread=0, messages=_msgs(db, acct["phone"]))
+
+
+@app.post("/chat/send")
+def chat_send():
+    check_csrf()
+    acct = current_account()
+    if not acct:
+        abort(403)
+    body = norm(request.form.get("body", ""))
+    if not body:
+        return jsonify(error="Type a message first."), 400
+    if len(body) > MAX_MSG:
+        return jsonify(error=f"Too long (max {MAX_MSG} characters)."), 400
+    if rate_limited("chat", 20, 60, key=acct["phone"]):
+        return jsonify(error="Slow down a little."), 429
+    with _write_lock, DB() as db:
+        if is_blocked(db, acct["phone"], acct["name"]):
+            return jsonify(error=BLOCKED_MSG), 403
+        _add_message(db, acct["phone"], "user", body)
+        return jsonify(messages=_msgs(db, acct["phone"]))
+
+
+@app.get("/admin/chat")
+@admin_required
+def admin_chat_threads():
+    """Every account, with unread counts; people who have chatted come first."""
+    with DB() as db:
+        rows = db.q("""SELECT c.phone, c.name,
+                       (SELECT COUNT(*) FROM messages m WHERE m.phone=c.phone AND m.sender='user' AND m.seen=0),
+                       (SELECT MAX(m.id) FROM messages m WHERE m.phone=c.phone),
+                       (SELECT m.body FROM messages m WHERE m.phone=c.phone ORDER BY m.id DESC LIMIT 1)
+                       FROM accounts c""").fetchall()
+    rows.sort(key=lambda r: (-(r[2] > 0), -(r[3] or 0), r[1].casefold()))
+    return jsonify(threads=[dict(phone=r[0], name=r[1], unread=r[2], last=(r[4] or "")[:60]) for r in rows],
+                   unread=sum(r[2] for r in rows))
+
+
+@app.get("/admin/chat/thread")
+@admin_required
+def admin_chat_thread():
+    phone = request.args.get("phone", "")
+    with DB() as db:
+        if not db.q("SELECT 1 FROM accounts WHERE phone=?", (phone,)).fetchone():
+            abort(404)
+        db.q("UPDATE messages SET seen=1 WHERE phone=? AND sender='user' AND seen=0", (phone,))
+        return jsonify(messages=_msgs(db, phone))
+
+
+@app.post("/admin/chat/send")
+@admin_required
+def admin_chat_send():
+    phone, body = request.form.get("phone", ""), norm(request.form.get("body", ""))
+    if not body or len(body) > MAX_MSG:
+        return jsonify(error=f"Message must be 1-{MAX_MSG} characters."), 400
+    with _write_lock, DB() as db:
+        if not db.q("SELECT 1 FROM accounts WHERE phone=?", (phone,)).fetchone():
+            abort(404)
+        _add_message(db, phone, "admin", body)
+        return jsonify(messages=_msgs(db, phone))
+
+
 @app.get("/schedule.pdf")
 def schedule_pdf():
     if not (current_account() or session.get("admin")):
@@ -779,7 +884,7 @@ def order():
                 **ctx), 429
         db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
              (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
-    return render_template("index.html", success=name, candy=label, price=(10 if color == "Any" else 25 if color else 0))
+    return render_template("index.html", success=name, candy=label, price=(250 if other else 10 if color == "Any" else 25 if color else 0))
 
 
 @app.get("/healthz")

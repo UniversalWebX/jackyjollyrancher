@@ -29,6 +29,22 @@
   </div>
 
   <div class="card">
+    <h2>Chat <span id="chatTotal" class="pill new" style="display:none"></span></h2>
+    <p class="muted" style="margin-top:0">Students with an account can message you from the order page. Pick someone to open the conversation.</p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">
+      <div id="threads" style="flex:1 1 180px;max-height:300px;overflow-y:auto;border:1px solid var(--line);border-radius:10px"></div>
+      <div style="flex:2 1 280px">
+        <div id="threadTitle" class="muted">No conversation selected.</div>
+        <div id="thread" style="height:220px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:8px;background:#fff;margin:6px 0"></div>
+        <div class="row" style="flex-wrap:nowrap">
+          <input id="replyText" type="text" maxlength="500" placeholder="Type a reply" autocomplete="off" disabled style="flex:1;margin:0">
+          <button type="button" class="primary" id="replySend" disabled>Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
     <h2>Jolly Rancher colors</h2>
     <p class="muted" style="margin-top:0">Mark a color out of stock and customers see it crossed out and can't order it.</p>
     <div id="stock" class="row"></div>
@@ -154,5 +170,49 @@ async function refresh(){
 }
 render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts, 'stock': stock, 'blocks': blocks, 'roster_n': roster_n, 'has_pdf': has_pdf}|tojson }});
 setInterval(refresh, 10000);
+
+// ---- chat ----
+let curPhone = null, curName = '';
+async function getJSON(url){ const r = await fetch(url, {credentials:'same-origin'}); if (!r.ok) throw 0; return r.json(); }
+function drawThread(msgs){
+  const el = document.getElementById('thread'), stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+  el.innerHTML = msgs.length ? msgs.map(m => {
+    const mine = m.sender === 'admin';
+    return `<div style="margin:4px 0;display:flex;flex-direction:column;align-items:${mine ? 'flex-end' : 'flex-start'}">
+      <div style="max-width:85%;padding:6px 10px;border-radius:12px;white-space:pre-wrap;word-break:break-word;${mine ? 'background:var(--accent);color:#fff' : 'background:#eef0f4'}">${esc(m.body)}</div>
+      <span class="muted" style="font-size:11px">${mine ? 'Admin' : esc(curName)} · ${esc(new Date(m.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}))}</span></div>`;
+  }).join('') : '<p class="muted" style="margin:4px">No messages yet.</p>';
+  if (stick) el.scrollTop = el.scrollHeight;
+}
+async function openThread(phone, name){
+  curPhone = phone; curName = name;
+  document.getElementById('threadTitle').innerHTML = 'Chatting with <strong>' + esc(name) + '</strong>';
+  document.getElementById('replyText').disabled = false; document.getElementById('replySend').disabled = false;
+  try { drawThread((await getJSON('/admin/chat/thread?phone=' + encodeURIComponent(phone))).messages); } catch(e){}
+  loadThreads();
+}
+async function loadThreads(){
+  try {
+    const d = await getJSON('/admin/chat');
+    const tot = document.getElementById('chatTotal'); tot.textContent = d.unread + ' new'; tot.style.display = d.unread ? '' : 'none';
+    const box = document.getElementById('threads');
+    box.innerHTML = d.threads.length ? d.threads.map(t =>
+      `<div class="thr" data-p="${esc(t.phone)}" data-n="${esc(t.name)}" style="padding:8px 10px;cursor:pointer;border-bottom:1px solid var(--line);${t.phone === curPhone ? 'background:#eef0f4' : ''}">
+        <strong>${esc(t.name)}</strong>${t.unread ? ' <span class="pill new">' + t.unread + '</span>' : ''}<br><span class="muted" style="font-size:12px">${esc(t.last)}</span></div>`
+    ).join('') : '<p class="muted" style="margin:8px">No accounts yet.</p>';
+    box.querySelectorAll('.thr').forEach(e => e.addEventListener('click', () => openThread(e.dataset.p, e.dataset.n)));
+    if (curPhone) drawThread((await getJSON('/admin/chat/thread?phone=' + encodeURIComponent(curPhone))).messages);
+  } catch(e){}
+}
+async function sendReply(){
+  const inp = document.getElementById('replyText'), body = inp.value.trim();
+  if (!curPhone || !body) return;
+  const r = await fetch('/admin/chat/send', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({csrf: CSRF, phone: curPhone, body})});
+  if (r.ok) { inp.value = ''; drawThread((await r.json()).messages); loadThreads(); } else { alert((await r.json().catch(() => ({}))).error || 'Could not send.'); }
+}
+document.getElementById('replySend').addEventListener('click', sendReply);
+document.getElementById('replyText').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendReply(); } });
+loadThreads(); setInterval(() => { if (!document.hidden) loadThreads(); }, 5000);
 </script>
 {% endblock %}
