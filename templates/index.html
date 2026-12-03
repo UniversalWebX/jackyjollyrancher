@@ -71,7 +71,7 @@
     <input id="other" name="other" type="text" maxlength="40" value="{{ other or '' }}"
            placeholder="Or type a different candy" style="margin-top:16px">
     <p class="muted" style="margin:6px 0 0">Leave the box empty to order a Jolly Rancher.</p>
-    <div style="margin-top:18px"><label for="pickup">Where and Where to collect candy</label></div>
+    <div style="margin-top:18px"><label for="pickup">When and Where to collect candy</label></div>
     <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
     <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>
     {% if has_pdf %}<button type="button" id="schedBtn">View Jacky's schedule</button>{% endif %}
