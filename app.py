@@ -691,11 +691,12 @@ def verify_cancel():
     return redirect(url_for("index"))
 
 
-@app.post("/signout")
+@app.route("/signout", methods=["GET", "POST"])
 def signout():
-    check_csrf()
+    """Always ends up back on the main page (even if opened as a plain link or the form token was stale)."""
     session.pop("acct", None)
-    return redirect(url_for("index"))
+    session.pop("pending", None)
+    return redirect("/")
 
 
 @app.get("/favicon.ico")
@@ -757,7 +758,7 @@ def order():
                 **ctx), 429
         db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
              (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
-    return render_template("index.html", success=name, candy=label)
+    return render_template("index.html", success=name, candy=label, paid_color=bool(color and color != "Any"))
 
 
 @app.get("/healthz")
