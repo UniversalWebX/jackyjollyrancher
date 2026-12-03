@@ -5,7 +5,7 @@
   <h1>Order a Jolly Rancher from Jacky</h1>
   <p class="muted">One per person, per day.</p>
 
-  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if paid_color %} Remember: choosing a color costs 10 cents.{% endif %}</div>{% endif %}
+  {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if paid_color %} Remember: choosing a color costs 10 cents (we need to make money sorry){% endif %}</div>{% endif %}
   {% set popup = error or signin_error %}
   {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
