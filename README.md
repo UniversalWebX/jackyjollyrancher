@@ -13,3 +13,16 @@ number's format looks real.
 Twilio trial accounts can only text numbers you have verified in Twilio; upgrade the account for the public.
 Each text costs money (see Twilio's pricing), which is why names/numbers that look fake are rejected *before* a
 text is sent, codes are limited per person and per day, and non-US/Canada numbers are off by default.
+
+## Alerts when Jacky replies in chat
+
+Students get an alert when an admin replies and they are not looking at the site.
+
+* **Browser notifications** need no setup. The site makes its own push keys the first time and keeps them in the
+  database (they are saved in the private GitHub backup). Students tap **Turn on notifications** in the chat box.
+  On iPhone they must first use Share, then **Add to Home Screen**, and open the site from the home screen icon.
+* **Email** uses Brevo's free plan (300 emails a day) over HTTPS, because Render's free plan blocks normal email
+  ports. Create a free Brevo account, verify a sender address (Senders & IP), create an API key (SMTP & API), then in
+  Render add `BREVO_API_KEY` and `EMAIL_FROM` (the verified sender). Optional: `EMAIL_FROM_NAME`.
+  Students who signed up with an email get emails automatically; students who signed up with a phone number can add
+  an email in the chat box. At most one email per person per 10 minutes.

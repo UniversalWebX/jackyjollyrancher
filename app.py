@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from functools import wraps
 from zoneinfo import ZoneInfo
 
-from flask import (Flask, Response, abort, g, flash, jsonify, redirect, render_template,
+from flask import (Flask, Response, abort, g, flash, jsonify, redirect, render_template, send_file,
                    request, send_from_directory, session, url_for)
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -145,6 +145,10 @@ def init_db():
             created_at TEXT NOT NULL,
             seen INTEGER NOT NULL DEFAULT 0)""")
         db.q("CREATE INDEX IF NOT EXISTS idx_messages_phone ON messages(phone, id)")
+        # alerts: browser push subscriptions, and an optional email for people who signed up with a phone number
+        db.q("""CREATE TABLE IF NOT EXISTS push_subs (
+            endpoint TEXT PRIMARY KEY, phone TEXT NOT NULL, sub TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        db.q("CREATE TABLE IF NOT EXISTS notify (phone TEXT PRIMARY KEY, email TEXT NOT NULL)")
 
 
 init_db()
@@ -225,6 +229,8 @@ def snapshot():
             "allowances": [list(r) for r in db.q(
                 "SELECT name_key, display_name, daily_limit FROM allowances ORDER BY name_key").fetchall()],
             "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
+            "push_subs": [list(r) for r in db.q("SELECT endpoint, phone, sub, created_at FROM push_subs ORDER BY endpoint").fetchall()],
+            "notify": [list(r) for r in db.q("SELECT phone, email FROM notify ORDER BY phone").fetchall()],
             "messages": [list(r) for r in db.q(
                 "SELECT id, phone, sender, body, created_at, seen FROM messages ORDER BY id").fetchall()],
             "accounts": [list(r) for r in db.q(
@@ -239,7 +245,9 @@ def _valid(data):
                 and all(len(r) == 4 for r in data.get("accounts", []))
                 and all(len(r) == 3 for r in data.get("allowances", []))
                 and all(len(r) == 2 for r in data.get("settings", []))
-                and all(len(r) == 6 for r in data.get("messages", [])))
+                and all(len(r) == 6 for r in data.get("messages", []))
+                and all(len(r) == 4 for r in data.get("push_subs", []))
+                and all(len(r) == 2 for r in data.get("notify", [])))
     except TypeError:
         return False
 
@@ -247,7 +255,8 @@ def _valid(data):
 def replace_all(data):
     """Replace the whole database with the contents of the backup file (all-or-nothing)."""
     with _write_lock, DB() as db:
-        for t in ("orders", "allowances", "settings") + (("accounts",) if "accounts" in data else ()) + (("messages",) if "messages" in data else ()):
+        for t in ("orders", "allowances", "settings") + (("accounts",) if "accounts" in data else ()) + (("messages",) if "messages" in data else ()) \
+                + (("push_subs",) if "push_subs" in data else ()) + (("notify",) if "notify" in data else ()):
             db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
             r = list(r) + [""] * (11 - len(r))     # older backup files lack the color/phone/fulfilled_at/pickup columns
@@ -256,6 +265,10 @@ def replace_all(data):
             db.q("INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)", r)
         for r in data.get("messages", []):
             db.q("INSERT INTO messages (id, phone, sender, body, created_at, seen) VALUES (?,?,?,?,?,?)", r)
+        for r in data.get("push_subs", []):
+            db.q("INSERT INTO push_subs (endpoint, phone, sub, created_at) VALUES (?,?,?,?)", r)
+        for r in data.get("notify", []):
+            db.q("INSERT INTO notify (phone, email) VALUES (?,?)", r)
         for r in data.get("allowances", []):
             db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", r)
         for r in data.get("settings", []):
@@ -741,6 +754,181 @@ def favicon():
 
 
 
+# ---------- alerts when an admin replies and the student isn't on the site ----------
+try:
+    from pywebpush import WebPushException, webpush
+    from py_vapid import Vapid
+    from cryptography.hazmat.primitives import serialization as _ser
+    PUSH_OK = True
+except Exception:                      # the site still runs; push alerts just stay off
+    PUSH_OK = False
+
+BREVO_KEY = os.environ.get("BREVO_API_KEY", "")
+EMAIL_FROM = os.environ.get("EMAIL_FROM", "")                       # a sender address verified in Brevo
+EMAIL_NAME = os.environ.get("EMAIL_FROM_NAME", "Jacky's Jolly Ranchers")
+EMAIL_ON = bool(BREVO_KEY and EMAIL_FROM)
+PUSH_CONTACT = os.environ.get("VAPID_CONTACT", EMAIL_FROM or "admin@example.com")
+AWAY_AFTER = 25          # seconds without a chat poll = not looking at the site
+EMAIL_GAP = 600          # at most one alert email per person per 10 minutes
+_present, _last_email = {}, {}
+
+
+def _b64u(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def vapid_keys():
+    """(private, public) push keys. VAPID_PRIVATE_KEY / VAPID_PUBLIC_KEY env vars win; otherwise they are made
+    once and kept in the database (so they ride along in the private GitHub backup)."""
+    env_priv, env_pub = os.environ.get("VAPID_PRIVATE_KEY", ""), os.environ.get("VAPID_PUBLIC_KEY", "")
+    if env_priv and env_pub:
+        return env_priv, env_pub
+    with _write_lock, DB() as db:
+        priv, pub = get_setting(db, "vapid_private"), get_setting(db, "vapid_public")
+        if not (priv and pub):
+            v = Vapid()
+            v.generate_keys()
+            priv = _b64u(v.private_key.private_numbers().private_value.to_bytes(32, "big"))
+            pub = _b64u(v.public_key.public_bytes(_ser.Encoding.X962, _ser.PublicFormat.UncompressedPoint))
+            put_setting(db, "vapid_private", priv)
+            put_setting(db, "vapid_public", pub)
+    return priv, pub
+
+
+def _send_push(phone, text):
+    if not PUSH_OK:
+        return
+    priv, _ = vapid_keys()
+    with DB() as db:
+        subs = db.q("SELECT endpoint, sub FROM push_subs WHERE phone=?", (phone,)).fetchall()
+    payload = json.dumps({"title": "Jacky replied", "body": text[:140], "url": "/"})
+    for endpoint, sub in subs:
+        try:
+            webpush(json.loads(sub), payload, vapid_private_key=priv, vapid_claims={"sub": "mailto:" + PUSH_CONTACT}, ttl=86400)
+        except WebPushException as e:
+            if getattr(e.response, "status_code", 0) in (404, 410):      # the phone/browser unsubscribed
+                with _write_lock, DB() as db:
+                    db.q("DELETE FROM push_subs WHERE endpoint=?", (endpoint,))
+        except Exception:
+            pass
+
+
+def _send_email(to, text, site):
+    if not EMAIL_ON or time.time() - _last_email.get(to, 0) < EMAIL_GAP:
+        return
+    _last_email[to] = time.time()
+    body = {"sender": {"name": EMAIL_NAME, "email": EMAIL_FROM}, "to": [{"email": to}],
+            "subject": "Jacky replied to your message",
+            "textContent": f"Jacky wrote:\n\n{text[:500]}\n\nReply on the site: {site}\n"}
+    req = urllib.request.Request(BREVO_API, data=json.dumps(body).encode(), method="POST", headers={
+        "api-key": BREVO_KEY, "content-type": "application/json", "accept": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception:
+        _last_email.pop(to, None)
+
+
+BREVO_API = os.environ.get("BREVO_API_URL", "https://api.brevo.com/v3/smtp/email")
+
+
+def alert_async(phone, text, site):
+    """Tell the student about an admin reply, unless they're looking at the site right now."""
+    if time.time() - _present.get(phone, 0) < AWAY_AFTER:
+        return
+
+    def work():
+        try:
+            _send_push(phone, text)
+            with DB() as db:
+                row = db.q("SELECT email FROM notify WHERE phone=?", (phone,)).fetchone()
+            to = phone if "@" in phone else (row[0] if row else "")
+            if to:
+                _send_email(to, text, site)
+        except Exception:
+            pass
+    threading.Thread(target=work, daemon=True).start()
+
+
+@app.get("/sw.js")
+def service_worker():
+    resp = send_file(os.path.join(app.static_folder, "sw.js"), mimetype="text/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return jsonify(name="Jacky's Jolly Ranchers", short_name="Jolly Ranchers", start_url="/", display="standalone",
+                   background_color="#ffffff", theme_color="#e5484d",
+                   icons=[{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                          {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"}])
+
+
+@app.get("/notify/status")
+def notify_status():
+    acct = current_account()
+    if not acct:
+        abort(403)
+    with DB() as db:
+        row = db.q("SELECT email FROM notify WHERE phone=?", (acct["phone"],)).fetchone()
+        n = db.q("SELECT COUNT(*) FROM push_subs WHERE phone=?", (acct["phone"],)).fetchone()[0]
+    is_email = "@" in acct["phone"]
+    return jsonify(push=PUSH_OK, devices=n, email_on=EMAIL_ON, account_email=acct["phone"] if is_email else "",
+                   email=row[0] if row else "", key=vapid_keys()[1] if PUSH_OK else "")
+
+
+@app.post("/push/subscribe")
+def push_subscribe():
+    check_csrf()
+    acct = current_account()
+    if not acct or not PUSH_OK:
+        abort(403)
+    sub = request.get_json(silent=True) or {}
+    ok = (isinstance(sub.get("endpoint"), str) and sub["endpoint"].startswith("https://") and len(sub["endpoint"]) < 800
+          and isinstance(sub.get("keys"), dict) and sub["keys"].get("p256dh") and sub["keys"].get("auth"))
+    if not ok:
+        return jsonify(error="Bad subscription."), 400
+    clean = {"endpoint": sub["endpoint"], "keys": {"p256dh": str(sub["keys"]["p256dh"])[:200], "auth": str(sub["keys"]["auth"])[:100]}}
+    with _write_lock, DB() as db:
+        db.q("""INSERT INTO push_subs (endpoint, phone, sub, created_at) VALUES (?,?,?,?)
+                ON CONFLICT (endpoint) DO UPDATE SET phone=excluded.phone, sub=excluded.sub""",
+             (clean["endpoint"], acct["phone"], json.dumps(clean), datetime.now(TZ).isoformat(timespec="seconds")))
+        n = db.q("DELETE FROM push_subs WHERE phone=? AND endpoint NOT IN "
+                 "(SELECT endpoint FROM push_subs WHERE phone=? ORDER BY created_at DESC LIMIT 5)", (acct["phone"], acct["phone"]))
+    return jsonify(ok=True)
+
+
+@app.post("/push/unsubscribe")
+def push_unsubscribe():
+    check_csrf()
+    acct = current_account()
+    if not acct:
+        abort(403)
+    endpoint = (request.get_json(silent=True) or {}).get("endpoint", "")
+    with _write_lock, DB() as db:
+        db.q("DELETE FROM push_subs WHERE phone=? AND endpoint=?", (acct["phone"], endpoint))
+    return jsonify(ok=True)
+
+
+@app.post("/notify/email")
+def notify_email():
+    check_csrf()
+    acct = current_account()
+    if not acct:
+        abort(403)
+    raw = norm(request.form.get("email", ""))
+    with _write_lock, DB() as db:
+        if not raw:
+            db.q("DELETE FROM notify WHERE phone=?", (acct["phone"],))
+            return jsonify(email="")
+        email, err = clean_contact(raw)
+        if err or "@" not in (email or ""):
+            return jsonify(error="That email address doesn't look valid."), 400
+        db.q("""INSERT INTO notify (phone, email) VALUES (?,?)
+                ON CONFLICT (phone) DO UPDATE SET email=excluded.email""", (acct["phone"], email))
+    return jsonify(email=email)
+
+
 # ---------- chat: each account has one private thread with the admins ----------
 MAX_MSG, KEEP_MSGS, KEEP_DAYS = 500, 200, 30
 
@@ -764,6 +952,7 @@ def chat_get():
     acct = current_account()
     if not acct:
         abort(403)
+    _present[acct["phone"]] = time.time()            # page is open and visible: no alerts needed right now
     with DB() as db:
         if request.args.get("open") != "1":          # cheap poll: just the unread count
             n = db.q("SELECT COUNT(*) FROM messages WHERE phone=? AND sender='admin' AND seen=0", (acct["phone"],)).fetchone()[0]
@@ -828,7 +1017,9 @@ def admin_chat_send():
         if not db.q("SELECT 1 FROM accounts WHERE phone=?", (phone,)).fetchone():
             abort(404)
         _add_message(db, phone, "admin", body)
-        return jsonify(messages=_msgs(db, phone))
+        out = jsonify(messages=_msgs(db, phone))
+    alert_async(phone, body, request.host_url)
+    return out
 
 
 @app.get("/schedule.pdf")
@@ -1039,7 +1230,10 @@ def admin_add_account():
 @admin_required
 def admin_del_account():
     with _write_lock, DB() as db:
-        db.q("DELETE FROM accounts WHERE phone=?", (request.form.get("phone", ""),))
+        ph = request.form.get("phone", "")
+        db.q("DELETE FROM accounts WHERE phone=?", (ph,))
+        for t in ("push_subs", "notify", "messages"):
+            db.q(f"DELETE FROM {t} WHERE phone=?", (ph,))
     flash("Account removed. They can sign up again; their past orders are kept.", "ok")
     return redirect(url_for("admin"))
 

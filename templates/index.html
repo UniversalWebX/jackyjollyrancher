@@ -87,6 +87,11 @@
       <input id="chatText" type="text" maxlength="500" placeholder="Type a message" autocomplete="off" style="flex:1;margin:0">
       <button type="button" class="primary" id="chatSend">Send</button>
     </div>
+    <div id="alerts" style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px">
+      <strong>Get alerted when Jacky replies</strong>
+      <div id="pushRow" style="margin-top:6px"></div>
+      <div id="emailRow" style="margin-top:6px"></div>
+    </div>
   </details>
   {% endif %}
 
@@ -187,6 +192,57 @@ applyTheme(savedColor);
   send.addEventListener('click', post);
   txt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); post(); } });
   load(); setInterval(() => { if (!document.hidden) load(); }, 6000);
+
+  // ---- alerts: browser notifications + email ----
+  const CSRF = {{ csrf_token()|tojson }}, pushRow = document.getElementById('pushRow'), emailRow = document.getElementById('emailRow');
+  const jpost = (url, obj) => fetch(url, {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF': CSRF, 'Content-Type': 'application/json'}, body: JSON.stringify(obj)});
+  const key2arr = k => { const p = '='.repeat((4 - k.length % 4) % 4), r = atob((k + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+  const note = (el, t) => { el.textContent = ''; const p = document.createElement('span'); p.className = 'muted'; p.textContent = t; el.append(p); return p; };
+  const mkBtn = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'sm'; b.textContent = label; b.addEventListener('click', fn); return b; };
+  async function initAlerts() {
+    let st; try { st = await (await fetch('/notify/status', {credentials: 'same-origin'})).json(); } catch (e) { return; }
+    // --- push ---
+    const canPush = st.push && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    if (!canPush) {
+      note(pushRow, "This browser can't show alerts. On iPhone: tap Share, then Add to Home Screen, and open the site from there.");
+    } else {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      const draw = async () => {
+        const sub = await reg.pushManager.getSubscription();
+        pushRow.textContent = '';
+        if (Notification.permission === 'denied') { note(pushRow, 'Notifications are blocked for this site in your browser settings.'); return; }
+        if (sub) {
+          note(pushRow, 'Notifications are on for this device. ');
+          pushRow.append(mkBtn('Turn off', async () => { await jpost('/push/unsubscribe', {endpoint: sub.endpoint}); await sub.unsubscribe(); draw(); }));
+        } else {
+          pushRow.append(mkBtn('Turn on notifications', async () => {
+            try {
+              if (await Notification.requestPermission() !== 'granted') { draw(); return; }
+              const s = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key2arr(st.key)});
+              const r = await jpost('/push/subscribe', s.toJSON());
+              if (!r.ok) throw 0;
+            } catch (e) { document.getElementById('errText').textContent = "Couldn't turn on notifications on this device."; document.getElementById('errDialog').showModal(); }
+            draw();
+          }));
+        }
+      };
+      draw();
+    }
+    // --- email ---
+    emailRow.textContent = '';
+    if (!st.email_on) return;
+    if (st.account_email) { note(emailRow, 'We also email ' + st.account_email + ' when you have a new message.'); return; }
+    const inp = document.createElement('input'); inp.type = 'email'; inp.maxLength = 80; inp.placeholder = 'Email for alerts (optional)'; inp.value = st.email || '';
+    inp.style.cssText = 'margin:0;flex:1';
+    const row = document.createElement('div'); row.className = 'row'; row.style.flexWrap = 'nowrap';
+    const msg = document.createElement('span'); msg.className = 'muted';
+    row.append(inp, mkBtn('Save', async () => {
+      const r = await fetch('/notify/email', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF': CSRF, 'Content-Type': 'application/x-www-form-urlencoded'}, body: 'email=' + encodeURIComponent(inp.value)});
+      const j = await r.json(); msg.textContent = r.ok ? (j.email ? 'Saved.' : 'Email alerts off.') : j.error;
+    }));
+    emailRow.append(row, msg);
+  }
+  initAlerts();
 })();
 {% endif %}
 const schedBtn = document.getElementById('schedBtn');
