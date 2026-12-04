@@ -263,7 +263,7 @@
       <button class="primary">Add / update</button>
     </form>
     <table style="margin-top:14px">
-      <thead><tr><th>Item</th><th>Price</th><th></th></tr></thead>
+      <thead><tr><th>Item</th><th>Price</th><th>Photo</th><th></th></tr></thead>
       <tbody id="menuRows"></tbody>
     </table>
   </div>
@@ -399,6 +399,7 @@ function render(d){
   document.getElementById('rosterN') && (document.getElementById('rosterN').textContent = d.roster_n);
   document.getElementById('menuRows').innerHTML = d.menu.map(m =>
     `<tr><td><strong>${esc(m.name)}</strong></td><td>${m.cents == null ? 'by color' : (m.cents >= 100 ? '$' + (m.cents / 100).toFixed(2) : m.cents + ' cents')}</td>
+     <td>${m.photo ? '<img src="/photo?n=' + encodeURIComponent(m.name) + '&t=' + Date.now() + '" alt="" style="width:34px;height:34px;object-fit:cover;border-radius:6px;vertical-align:middle"> ' : ''}<button type="button" class="sm" data-photo="${esc(m.name)}">${m.photo ? 'Change photo' : 'Add photo'}</button>${m.photo ? ' <button type="button" class="sm" data-photodel="' + esc(m.name) + '">Remove photo</button>' : ''}</td>
      <td style="text-align:right">${m.cents == null ? '' : btn('/admin/menu/remove', {name: m.name}, 'Remove', '')}</td></tr>`).join('');
   document.getElementById('candyStock').innerHTML = d.candy_stock.map(s =>
     `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.candy)}</strong>
@@ -729,6 +730,27 @@ document.getElementById('rsList2').addEventListener('click', async e => {
   else if (t.dataset.rsdel && confirm('Delete this scheduled restock?')) { await salePost('/admin/restock/delete', {id: t.dataset.rsdel}); loadRestocks(); }
 });
 setInterval(() => { if (!document.hidden) loadRestocks(); }, 15000);
+
+// ---- item photos: resized in the browser, stored in the database ----
+(function () {
+  const pick = document.createElement('input'); pick.type = 'file'; pick.accept = 'image/*'; let target = '';
+  pick.addEventListener('change', async () => {
+    const f = pick.files[0]; pick.value = ''; if (!f) return;
+    try {
+      const bmp = await createImageBitmap(f), s = Math.min(1, 520 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+      const data = c.toDataURL('image/jpeg', .82).split(',')[1];
+      const r = await salePost('/admin/photo', {name: target, data});
+      if (!r.ok) alert(r.body.error || 'Could not save that photo.'); else location.reload();
+    } catch (e) { alert('Could not read that picture.'); }
+  });
+  document.getElementById('menuRows').addEventListener('click', async e => {
+    const t = e.target;
+    if (t.dataset.photo) { target = t.dataset.photo; pick.click(); }
+    else if (t.dataset.photodel) { await salePost('/admin/photo/delete', {name: t.dataset.photodel}); location.reload(); }
+  });
+})();
 
 // ---- tabs ----
 function showTab(t){
