@@ -1103,7 +1103,13 @@ def order():
         return render_template("index.html", signin_error="Please create an account or sign in first."), 401
     other = norm(request.form.get("other", ""))
     pickup = norm(request.form.get("pickup", ""))
-    ctx = dict(other=other, pickup=pickup)
+    try:
+        qty = int(request.form.get("qty", "1") or "1")
+    except ValueError:
+        qty = 0
+    ctx = dict(other=other, pickup=pickup, qty=qty if 1 <= qty <= 99 else 1)
+    if not 1 <= qty <= 99:
+        return render_template("index.html", error="Quantity must be a whole number from 1 to 99.", **ctx), 400
     with DB() as db:
         prices = dict(get_menu(db))
     choice = request.form.get("candy", DEFAULT_CANDY)
@@ -1138,15 +1144,25 @@ def order():
             return render_template(
                 "index.html", error=f"Sorry {name}, you've already ordered your Jolly Rancher for today. Come back tomorrow!",
                 **ctx), 429
+        if used + qty > limit:
+            left = limit - used
+            return render_template(
+                "index.html", error=f"Sorry {name}, you can only order {left} more today (daily limit is {limit}). Lower the quantity to {left} or less.",
+                **ctx), 429
         cents = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
-        db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
-             (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
-        oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
-        db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
-             (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
+        # one order row (and one sales row) per piece, so the daily limit and the sales totals count every piece
+        for _ in range(qty):
+            db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
+                 (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
+            oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
+            db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
+                 (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
     why = "custom candy" if other else "any color" if color == "Any" else "you chose a color" if color else candy
-    return render_template("index.html", success=name, candy=label, price=cents,
-                           price_text=(f"${cents / 100:.2f}" if cents >= 100 else f"{cents} cents"), price_why=why)
+    total = cents * qty
+    each = f"${cents / 100:.2f}" if cents >= 100 else f"{cents} cents"
+    price_text = (f"${total / 100:.2f}" if total >= 100 else f"{total} cents") + (f" total, {each} each" if qty > 1 else "")
+    return render_template("index.html", success=name, candy=(f"{qty} × " if qty > 1 else "") + label, price=total,
+                           price_text=price_text, price_why=why)
 
 
 @app.get("/healthz")
