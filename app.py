@@ -90,15 +90,6 @@ def product_img(name):
     return ""
 # MENU above is only the starting menu. The live menu is edited in the admin page and kept in the database
 # (settings key "menu"), so it survives restarts and is included in the GitHub backup.
-# --- real phone check: a texted code (Twilio Verify). Off unless all three variables are set. ---
-TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
-TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
-TWILIO_VERIFY = os.environ.get("TWILIO_VERIFY_SERVICE_SID", "")
-TWILIO_API = os.environ.get("TWILIO_API", "https://verify.twilio.com")
-VERIFY_ON = bool(TWILIO_SID and TWILIO_TOKEN and TWILIO_VERIFY)
-SMS_DAILY_CAP = int(os.environ.get("SMS_DAILY_CAP", "150"))      # stops anyone running up your text bill
-ALLOW_INTL_SMS = os.environ.get("ALLOW_INTL_SMS") == "1"         # texts to non-US/Canada numbers are off by default
-_sms_budget = {"day": "", "n": 0}
 MAX_PDF = 600_000      # bytes; the schedule PDF is kept in the database/backup
 FULFILLED_TTL = 3600   # fulfilled orders disappear from the admin list after this many seconds
 
@@ -111,7 +102,15 @@ class DB:
         if USE_PG:
             self.conn = psycopg.connect(DATABASE_URL, autocommit=False)
         else:
-            self.conn = sqlite3.connect(SQLITE_PATH)
+            # Wait up to 30s for a competing writer instead of failing with "database is locked";
+            # WAL lets page loads read while an order or backup is being written.
+            self.conn = sqlite3.connect(SQLITE_PATH, timeout=30)
+            self.conn.execute("PRAGMA busy_timeout=30000")
+            try:
+                self.conn.execute("PRAGMA journal_mode=WAL")
+                self.conn.execute("PRAGMA synchronous=NORMAL")
+            except sqlite3.Error:
+                pass
 
     def q(self, sql, params=()):
         if USE_PG:
@@ -709,57 +708,6 @@ def rate_limited(bucket: str, max_hits: int, window: int, key=None) -> bool:
     return len(hits) > max_hits
 
 
-def _twilio(path, form):
-    req = urllib.request.Request(
-        f"{TWILIO_API}/v2/Services/{TWILIO_VERIFY}{path}", method="POST",
-        data=urllib.parse.urlencode(form).encode(),
-        headers={"Authorization": "Basic " + base64.b64encode(f"{TWILIO_SID}:{TWILIO_TOKEN}".encode()).decode(),
-                 "Content-Type": "application/x-www-form-urlencoded"})
-    try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return r.status, json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.loads(e.read() or b"{}")
-        except Exception:
-            return e.code, {}
-    except Exception:
-        return 0, {}
-
-
-def _e164(phone):
-    return phone if phone.startswith("+") else "+1" + phone
-
-
-def sms_budget_ok():
-    with _write_lock:
-        day = today()
-        if _sms_budget["day"] != day:
-            _sms_budget.update(day=day, n=0)
-        if _sms_budget["n"] >= SMS_DAILY_CAP:
-            return False
-        _sms_budget["n"] += 1
-        return True
-
-
-def send_code(phone):
-    code, js = _twilio("/Verifications", {"To": _e164(phone), "Channel": "sms"})
-    if code in (200, 201) and js.get("status") == "pending":
-        return True, None
-    if code == 429:
-        return False, "Too many texts were sent to that number. Wait a few minutes and try again."
-    return False, "We couldn't text that number. Check it and try again."
-
-
-def check_code(phone, entered):
-    code, js = _twilio("/VerificationCheck", {"To": _e164(phone), "Code": entered})
-    if code == 200 and js.get("status") == "approved":
-        return True, None
-    if code == 404 or js.get("status") in ("expired", "max_attempts_reached", "canceled"):
-        return False, "That code expired. Press Use a different number and start again."
-    return False, "That code isn't right. Try again."
-
-
 def csrf_token() -> str:
     if "csrf" not in session:
         session["csrf"] = secrets.token_hex(16)
@@ -796,7 +744,7 @@ def log_event(staff, action, detail=""):
 
 
 LOG_LABELS = {
-    "/admin/restock": "Restock schedule", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
+    "/admin/restock": "Restock schedule", "/admin/coupon": "Coupon changed", "/admin/payouts": "Payout split changed", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
     "/admin/order/": "Order changed", "/admin/stock": "Stock changed", "/admin/menu/add": "Menu item added/updated",
     "/admin/menu/remove": "Menu item removed", "/admin/photo": "Item photo changed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
     "/admin/block": "Blocked someone", "/admin/unblock": "Unblocked someone", "/admin/account/add": "Account added",
@@ -856,21 +804,20 @@ def current_account():
 
 @app.context_processor
 def inject_common():
-    pend = session.get("pending")
-    if request.endpoint in ("index", "order", "signin", "verify"):
+    if request.endpoint in ("index", "order", "signin"):
         with DB() as db:
             out, has_pdf, cout = out_of_stock(db), bool(get_setting(db, "schedule_pdf")), candies_out(db)
             menu = get_menu(db)
     else:
         out, has_pdf, cout, menu = [], False, [], MENU
     photos = {}
-    if request.endpoint in ("index", "order", "signin", "verify"):
+    if request.endpoint in ("index", "order", "signin"):
         with DB() as db:
             photos = {k: len(v) for k, v in get_photos(db).items()}
-    return {"photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
+    lb = leaderboard() if request.endpoint in ("index", "order", "signin") else []
+    return {"leaderboard": lb, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
             "all_out": all(c in out for c in COLORS if c != "Any"),
-            "pending_phone": fmt_phone(pend["phone"]) if pend else None,
-            "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
+            "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
 
 
 def _finish_signin(phone, name):
@@ -884,7 +831,6 @@ def _finish_signin(phone, name):
             if legacy and not db.q("SELECT 1 FROM allowances WHERE name_key=?", (phone,)).fetchone():
                 db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", (phone, name, legacy[0]))
                 db.q("DELETE FROM allowances WHERE name_key=?", (key_of(name),))
-    session.pop("pending", None)
     session["acct"] = phone
     session.permanent = True
 
@@ -897,7 +843,7 @@ def signin():
     ctx = dict(name=raw_name, phone=raw_phone)
     if rate_limited("signin", 10, 300):
         return render_template("index.html", signin_error="Too many tries. Wait a few minutes.", **ctx), 429
-    phone, perr = clean_contact(raw_phone, strict=not VERIFY_ON, allow_email=not VERIFY_ON)
+    phone, perr = clean_contact(raw_phone, strict=False, allow_email=True)
     if perr:
         return render_template("index.html", signin_error=perr, **ctx), 400
     with DB() as db:
@@ -930,50 +876,7 @@ def signin():
         if taken:
             return render_template("index.html", signin_error=f"{name} already has an account with a different "
                                    "phone number or email. Use that one, or ask Jacky to reset it.", **ctx), 403
-    if not VERIFY_ON:
-        _finish_signin(phone, name)
-        return redirect(url_for("index"))
-
-    # --- real phone check: text a code (every checked step above is free; only now do we spend a text) ---
-    if phone.startswith("+") and not ALLOW_INTL_SMS:
-        return render_template("index.html", signin_error="Right now only US and Canada phone numbers can sign up.", **ctx), 400
-    if rate_limited("sms_ip", 5, 600) or rate_limited("sms_phone", 3, 600, key=phone):
-        return render_template("index.html", signin_error="Too many codes requested. Wait 10 minutes and try again.", **ctx), 429
-    if not sms_budget_ok():
-        return render_template("index.html", signin_error="Sign-ups are paused for today. Please try again tomorrow.", **ctx), 503
-    sent, err = send_code(phone)
-    if not sent:
-        return render_template("index.html", signin_error=err, **ctx), 502
-    session["pending"] = {"phone": phone, "name": name, "tries": 0}
-    return redirect(url_for("index"))
-
-
-@app.post("/verify")
-def verify():
-    """Step 2: the code from the text message."""
-    check_csrf()
-    pend = session.get("pending")
-    if not pend:
-        return redirect(url_for("index"))
-    entered = re.sub(r"\D", "", request.form.get("code", ""))
-    if not 4 <= len(entered) <= 10:
-        return render_template("index.html", signin_error="Enter the code from the text message."), 400
-    pend["tries"] = pend.get("tries", 0) + 1
-    session["pending"] = pend
-    if pend["tries"] > 5 or rate_limited("verify", 20, 600):
-        session.pop("pending", None)
-        return render_template("index.html", signin_error="Too many wrong codes. Start again."), 429
-    good, err = check_code(pend["phone"], entered)
-    if not good:
-        return render_template("index.html", signin_error=err), 400
-    _finish_signin(pend["phone"], pend["name"])
-    return redirect(url_for("index"))
-
-
-@app.post("/verify/cancel")
-def verify_cancel():
-    check_csrf()
-    session.pop("pending", None)
+    _finish_signin(phone, name)
     return redirect(url_for("index"))
 
 
@@ -981,7 +884,6 @@ def verify_cancel():
 def signout():
     """Always ends up back on the main page (even if opened as a plain link or the form token was stale)."""
     session.pop("acct", None)
-    session.pop("pending", None)
     return redirect("/")
 
 
@@ -1367,26 +1269,49 @@ def order():
             if color == "Any" and all(c in out for c in COLORS if c != "Any"):
                 return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
         stamp = datetime.now(TZ).isoformat(timespec="seconds")
-        total, labels = 0, []
-        for candy, color, is_other, choice, qty, base in lines:
-            cents = int(round(base * (100 + pct) / 100))      # price of each piece after the bulk charge
-            total += cents * qty
+        line_totals = [int(round(base * (100 + pct) / 100)) * qty for candy, color, is_other, choice, qty, base in lines]   # after the bulk charge
+        subtotal = sum(line_totals)
+        coupon, discount = None, 0
+        code = re.sub(r"[^A-Z0-9\-]", "", request.form.get("coupon", "").upper())
+        if code:
+            items = get_coupons(db)
+            coupon = next((x for x in items if x["code"] == code), None)
+            prob = "That coupon code isn't valid." if not coupon else coupon_problem(coupon, day)
+            if prob:
+                return render_template("index.html", error=prob + " Remove it from your cart or try another code.", **ctx), 400
+            discount = coupon_discount(coupon, subtotal)
+            # spread the discount over the lines in proportion to what each costs (the last line takes the rounding)
+            left = discount
+            for i in range(len(line_totals)):
+                cut = left if i == len(line_totals) - 1 else int(round(discount * line_totals[i] / subtotal)) if subtotal else 0
+                cut = min(cut, line_totals[i], left)
+                line_totals[i] -= cut
+                left -= cut
+            for x in items:
+                if x["code"] == code:
+                    x["used"] += 1
+            save_coupons(db, items)
+        total, labels = sum(line_totals), []
+        for (candy, color, is_other, choice, qty, base), line_cents in zip(lines, line_totals):
             label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
             labels.append(f"{qty} × {label}" if (qty > 1 or len(lines) > 1) else label)
             # one order row and one sales row per line, with the quantity stored on it
             db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup, qty) VALUES (?,?,?,?,?,?,?,?,?)",
                  (name, key_of(name), candy, color, phone, day, stamp, pickup, qty))
             oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
-            db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents, qty) VALUES (?,?,?,?,?,?,?,?)",
-                 (oid, day, name, candy, "" if color == "Any" else color, pickup, cents * qty, qty))
+            db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents, qty, note) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (oid, day, name, candy, "" if color == "Any" else color, pickup, line_cents, qty, f"coupon {code}" if code else ""))
     summary = ", ".join(labels)
-    log_event("(customer)", "Order placed", f"{name}: {summary}, ${total / 100:.2f}")
+    log_event("(customer)", "Order placed", f"{name}: {summary}, ${total / 100:.2f}" + (f" (coupon {code}, -${discount / 100:.2f})" if discount else ""))
+    _lb_cache["t"] = 0
     notify_staff("New order", f"{name}: {summary}" + (f" · {pickup}" if pickup else ""), tag="order")
     price_text = f"${total / 100:.2f}" if total >= 100 else f"{total} cents"
     why = f"{pieces} piece{'s' if pieces != 1 else ''}" + (f", includes a {pct}% bulk charge" if pct else "")
     if len(lines) == 1 and lines[0][4] == 1 and not pct:
         c0 = lines[0]
         why = "custom candy" if c0[2] else "any color" if c0[1] == "Any" else "you chose a color" if c0[1] else c0[0]
+    if discount:
+        why += f", coupon {code} saved you ${discount / 100:.2f}"
     return render_template("index.html", success=name, candy=summary, price=total, price_text=price_text, price_why=why)
 
 
@@ -1490,9 +1415,6 @@ def load_admin_data():
         "candy_stock": [dict(candy=n, out=n in cout) for n, _ in menu],
         "menu": [dict(name=n, cents=c, photo=n in photos, builtin=product_img(n)) for n, c in menu],
         "blocks": [dict(i=i, type=b["t"], label=b["label"]) for i, b in enumerate(blocks)],
-        "verify": ("Phone check: texted codes ON (%d of %d texts used today)" % (
-                       _sms_budget["n"] if _sms_budget["day"] == day else 0, SMS_DAILY_CAP)) if VERIFY_ON
-                  else "Phone check: OFF. Only the number's format is checked. Add the Twilio settings to text a code.",
         "orders": _group_orders([r for r in rows if not _hidden(r[3], r[8])]),
         "allowances": [dict(key=r[0], name=r[1], limit=r[2], used=r[3],
                             phone=fmt_phone(r[0]) if (r[0].isdigit() or r[0].startswith("+")) else "")
@@ -2338,6 +2260,200 @@ def unit_cost(costs, item):
     if not c or not c.get("pack_cents") or not c.get("per_pack"):
         return None
     return c["pack_cents"] / c["per_pack"]
+
+
+# ---------- coupons ----------
+def get_coupons(db):
+    out = []
+    for c in _json_setting(db, "coupons", []):
+        if isinstance(c, dict) and c.get("code"):
+            out.append(dict(code=str(c["code"]), kind="cents" if c.get("kind") == "cents" else "pct", value=int(c.get("value", 0)),
+                            max_uses=int(c.get("max_uses", 0)), used=int(c.get("used", 0)), expires=str(c.get("expires", "")),
+                            active=bool(c.get("active", True))))
+    return out
+
+
+def save_coupons(db, items):
+    put_setting(db, "coupons", json.dumps(items))
+
+
+def coupon_problem(c, today_s):
+    """Why a coupon can't be used right now, or '' if it is fine."""
+    if not c["active"]:
+        return "That code isn't active."
+    if c["expires"] and today_s > c["expires"]:
+        return "That code has expired."
+    if c["max_uses"] and c["used"] >= c["max_uses"]:
+        return "That code has been used up."
+    return ""
+
+
+def coupon_discount(c, total_cents):
+    if c["kind"] == "pct":
+        return int(round(total_cents * c["value"] / 100))
+    return min(c["value"], total_cents)
+
+
+def coupon_label(c):
+    return f"{c['value']}% off" if c["kind"] == "pct" else f"${c['value'] / 100:.2f} off"
+
+
+@app.post("/coupon/check")
+def coupon_check():
+    check_csrf()
+    if rate_limited("coupon", 30, 300):
+        return jsonify(error="Too many tries. Wait a few minutes."), 429
+    code = re.sub(r"[^A-Z0-9\-]", "", request.form.get("code", "").upper())
+    with DB() as db:
+        c = next((x for x in get_coupons(db) if x["code"] == code), None)
+    if not c:
+        return jsonify(error="That code isn't valid."), 404
+    prob = coupon_problem(c, today())
+    if prob:
+        return jsonify(error=prob), 400
+    return jsonify(ok=True, code=c["code"], kind=c["kind"], value=c["value"], label=coupon_label(c))
+
+
+@app.get("/admin/coupons")
+@admin_required
+def admin_coupons():
+    with DB() as db:
+        return jsonify(coupons=get_coupons(db), today=today())
+
+
+@app.post("/admin/coupon/add")
+@admin_required
+def admin_coupon_add():
+    code = re.sub(r"[^A-Z0-9\-]", "", request.form.get("code", "").upper())
+    kind = "cents" if request.form.get("kind") == "cents" else "pct"
+    raw = request.form.get("value", "").strip().lstrip("$")
+    try:
+        value = int(round(float(raw) * (100 if kind == "cents" else 1)))
+    except ValueError:
+        return jsonify(error="Enter the discount amount."), 400
+    if not 3 <= len(code) <= 20:
+        return jsonify(error="The code needs 3 to 20 letters or numbers."), 400
+    if kind == "pct" and not 1 <= value <= 100:
+        return jsonify(error="Percent off must be between 1 and 100."), 400
+    if kind == "cents" and not 1 <= value <= 5000:
+        return jsonify(error="Dollars off must be between $0.01 and $50."), 400
+    mu = request.form.get("max_uses", "").strip()
+    if mu and (not mu.isdigit() or int(mu) > 100000):
+        return jsonify(error="Max uses must be a whole number (or empty for unlimited)."), 400
+    exp = request.form.get("expires", "").strip()
+    if exp:
+        try:
+            datetime.strptime(exp, "%Y-%m-%d")
+        except ValueError:
+            return jsonify(error="That expiry date doesn't look right."), 400
+    with _write_lock, DB() as db:
+        items = get_coupons(db)
+        if any(c["code"] == code for c in items):
+            return jsonify(error="That code already exists."), 400
+        if len(items) >= 100:
+            return jsonify(error="Too many coupons. Delete some first."), 400
+        items.append(dict(code=code, kind=kind, value=value, max_uses=int(mu or 0), used=0, expires=exp, active=True))
+        save_coupons(db, items)
+    return jsonify(ok=True)
+
+
+@app.post("/admin/coupon/toggle")
+@admin_required
+def admin_coupon_toggle():
+    with _write_lock, DB() as db:
+        items = get_coupons(db)
+        for c in items:
+            if c["code"] == request.form.get("code"):
+                c["active"] = not c["active"]
+        save_coupons(db, items)
+    return jsonify(ok=True)
+
+
+@app.post("/admin/coupon/delete")
+@admin_required
+def admin_coupon_delete():
+    with _write_lock, DB() as db:
+        save_coupons(db, [c for c in get_coupons(db) if c["code"] != request.form.get("code")])
+    return jsonify(ok=True)
+
+
+# ---------- leaderboard (home page) ----------
+_lb_cache = {"t": 0, "rows": []}
+
+
+def leaderboard():
+    if time.time() - _lb_cache["t"] < 20:
+        return _lb_cache["rows"]
+    with DB() as db:
+        rows = db.q("SELECT name, SUM(cents), SUM(qty) FROM sales WHERE name<>'' GROUP BY name ORDER BY SUM(cents) DESC, SUM(qty) DESC LIMIT 3").fetchall()
+    out = []
+    for name, cents, qty in rows:
+        parts = name.split()
+        short = parts[0] + (" " + parts[-1][0] + "." if len(parts) > 1 else "")
+        out.append(dict(name=short, cents=int(cents or 0), pieces=int(qty or 0)))
+    _lb_cache.update(t=time.time(), rows=out)
+    return out
+
+
+# ---------- payouts: who gets what share of the profit ----------
+DEFAULT_PAYOUTS = {"basis": "profit", "people": [{"name": "Jacky", "pct": 50, "paid": 0}, {"name": "Darian", "pct": 40, "paid": 0}, {"name": "Mani", "pct": 10, "paid": 0}]}
+
+
+def get_payouts(db):
+    d = _json_setting(db, "payouts", None)
+    if not isinstance(d, dict) or not isinstance(d.get("people"), list):
+        return json.loads(json.dumps(DEFAULT_PAYOUTS))
+    people = [dict(name=str(p.get("name", ""))[:30], pct=float(p.get("pct", 0)), paid=int(p.get("paid", 0))) for p in d["people"] if isinstance(p, dict)]
+    return {"basis": "cash" if d.get("basis") == "cash" else "profit", "people": people}
+
+
+@app.get("/admin/payouts")
+@admin_required
+def admin_payouts():
+    with DB() as db:
+        cfg = get_payouts(db)
+        costs = get_costs(db)
+        expenses = _json_setting(db, "expenses", [])
+        rows = db.q("SELECT item, cents, qty FROM sales").fetchall()
+    rev = cogs = 0.0
+    for item, cents, qty in rows:
+        u = unit_cost(costs, item)
+        rev += cents
+        cogs += (u * qty) if u is not None else 0.0
+    spent = sum(e.get("cents", 0) for e in expenses)
+    profit = round(rev - cogs) if cfg["basis"] == "profit" else round(rev - spent)
+    pool = max(0, profit)
+    total_pct = sum(p["pct"] for p in cfg["people"])
+    for p in cfg["people"]:
+        p["share"] = int(round(pool * p["pct"] / 100))
+        p["owed"] = p["share"] - p["paid"]
+    return jsonify(basis=cfg["basis"], people=cfg["people"], revenue=int(rev), cost=round(cogs), spent=spent, profit=profit, pool=pool,
+                   total_pct=round(total_pct, 2), unassigned=int(round(pool * max(0, 100 - total_pct) / 100)))
+
+
+@app.post("/admin/payouts/save")
+@admin_required
+def admin_payouts_save():
+    data = request.get_json(silent=True) or {}
+    people = []
+    for p in (data.get("people") or [])[:12]:
+        name = norm(str(p.get("name", "")))[:30]
+        try:
+            pct = round(float(p.get("pct", 0)), 2)
+            paid = int(round(float(p.get("paid", 0))))
+        except (TypeError, ValueError):
+            return jsonify(error="Percent and paid amounts must be numbers."), 400
+        if not name:
+            return jsonify(error="Every row needs a name."), 400
+        if not 0 <= pct <= 100 or paid < 0:
+            return jsonify(error="Percent must be 0 to 100 and paid can't be negative."), 400
+        people.append(dict(name=name, pct=pct, paid=paid))
+    if sum(p["pct"] for p in people) > 100.0001:
+        return jsonify(error="The percentages add up to more than 100%."), 400
+    with _write_lock, DB() as db:
+        put_payouts = {"basis": "cash" if data.get("basis") == "cash" else "profit", "people": people}
+        put_setting(db, "payouts", json.dumps(put_payouts))
+    return jsonify(ok=True)
 
 
 @app.get("/admin/profits")
