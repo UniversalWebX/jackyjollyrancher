@@ -60,8 +60,8 @@ MENU = [
     ("Skor bar", 150),
     ("Chocolate toonies", 175),
 ]
-CANDIES = [n for n, _ in MENU]
-CANDY_PRICE = dict(MENU)
+# MENU above is only the starting menu. The live menu is edited in the admin page and kept in the database
+# (settings key "menu"), so it survives restarts and is included in the GitHub backup.
 # --- real phone check: a texted code (Twilio Verify). Off unless all three variables are set. ---
 TWILIO_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
 TWILIO_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "")
@@ -496,8 +496,24 @@ def out_of_stock(db):
     return [c for c in get_setting(db, "out_of_stock").split(",") if c in COLORS and c != "Any"]
 
 
+def get_menu(db):
+    """[(name, cents or None)] - what customers can pick. Jolly Rancher is always first and can't be removed."""
+    raw = get_setting(db, "menu")
+    try:
+        items = [(str(n), (int(c) if c is not None else None)) for n, c in json.loads(raw)] if raw else list(MENU)
+    except (ValueError, TypeError):
+        items = list(MENU)
+    items = [(n, c) for n, c in items if n != DEFAULT_CANDY]
+    return [(DEFAULT_CANDY, None)] + items
+
+
+def save_menu(db, items):
+    put_setting(db, "menu", json.dumps([[n, c] for n, c in items if n != DEFAULT_CANDY]))
+
+
 def candies_out(db):
-    return [c for c in CANDIES if c in get_setting(db, "out_of_candy").split("|")]
+    out = get_setting(db, "out_of_candy").split("|")
+    return [n for n, _ in get_menu(db) if n in out]
 
 
 def blocklist(db):
@@ -649,9 +665,10 @@ def inject_common():
     if request.endpoint in ("index", "order", "signin", "verify"):
         with DB() as db:
             out, has_pdf, cout = out_of_stock(db), bool(get_setting(db, "schedule_pdf")), candies_out(db)
+            menu = get_menu(db)
     else:
-        out, has_pdf, cout = [], False, []
-    return {"colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": MENU, "candies": CANDIES, "candy_out": cout,
+        out, has_pdf, cout, menu = [], False, [], MENU
+    return {"colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "pending_phone": fmt_phone(pend["phone"]) if pend else None,
             "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
@@ -1066,8 +1083,10 @@ def order():
     other = norm(request.form.get("other", ""))
     pickup = norm(request.form.get("pickup", ""))
     ctx = dict(other=other, pickup=pickup)
+    with DB() as db:
+        prices = dict(get_menu(db))
     choice = request.form.get("candy", DEFAULT_CANDY)
-    choice = choice if choice in CANDIES else DEFAULT_CANDY
+    choice = choice if choice in prices else DEFAULT_CANDY
     candy = other or choice
     color = request.form.get("color", "Any")
     color = "" if (other or choice != DEFAULT_CANDY) else (color if color in COLORS else "Any")
@@ -1100,7 +1119,7 @@ def order():
                 **ctx), 429
         db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
              (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
-    cents = 300 if other else 10 if color == "Any" else 25 if color else (CANDY_PRICE.get(candy) or 0)
+    cents = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
     why = "custom candy" if other else "any color" if color == "Any" else "you chose a color" if color else candy
     return render_template("index.html", success=name, candy=label, price=cents,
                            price_text=(f"${cents / 100:.2f}" if cents >= 100 else f"{cents} cents"), price_why=why)
@@ -1162,6 +1181,7 @@ def load_admin_data():
                         FROM accounts c ORDER BY c.created_at DESC LIMIT 500""", (day,)).fetchall()
         dl = default_limit(db)
         out, blocks, cout = out_of_stock(db), blocklist(db), candies_out(db)
+        menu = get_menu(db)
         roster_n, has_pdf = len(roster_list(db)), bool(get_setting(db, "schedule_pdf"))
         blocked_accts = {r[0] for r in accts if is_blocked(db, r[0], r[1])}
         today_count = db.q("SELECT COUNT(*) FROM orders WHERE day=?", (day,)).fetchone()[0]
@@ -1169,7 +1189,8 @@ def load_admin_data():
         "day": day, "default_limit": dl, "today_count": today_count,
         "backup": backup_text(), "roster_n": roster_n, "has_pdf": has_pdf,
         "stock": [dict(color=c, out=c in out) for c in COLORS if c != "Any"],
-        "candy_stock": [dict(candy=c, out=c in cout) for c in CANDIES],
+        "candy_stock": [dict(candy=n, out=n in cout) for n, _ in menu],
+        "menu": [dict(name=n, cents=c) for n, c in menu],
         "blocks": [dict(i=i, type=b["t"], label=b["label"]) for i, b in enumerate(blocks)],
         "verify": ("Phone check: texted codes ON (%d of %d texts used today)" % (
                        _sms_budget["n"] if _sms_budget["day"] == day else 0, SMS_DAILY_CAP)) if VERIFY_ON
@@ -1314,12 +1335,13 @@ def admin_stock():
     color, candy = request.form.get("color", ""), request.form.get("candy", "")
     make_out = request.form.get("out") == "1"
     if candy:                                   # a whole candy type (Rockets, Aero, ...)
-        if candy not in CANDIES:
-            abort(400)
         with _write_lock, DB() as db:
+            names = [n for n, _ in get_menu(db)]
+            if candy not in names:
+                abort(400)
             cur = set(candies_out(db))
             (cur.add if make_out else cur.discard)(candy)
-            put_setting(db, "out_of_candy", "|".join(c for c in CANDIES if c in cur))
+            put_setting(db, "out_of_candy", "|".join(c for c in names if c in cur))
         flash(f"{candy} is now {'OUT OF STOCK' if make_out else 'back in stock'}.", "ok")
         return redirect(url_for("admin"))
     if color not in COLORS or color == "Any":
@@ -1329,6 +1351,66 @@ def admin_stock():
         (cur.add if make_out else cur.discard)(color)
         put_setting(db, "out_of_stock", ",".join(c for c in COLORS if c in cur))
     flash(f"{color} is now {'OUT OF STOCK' if make_out else 'back in stock'}.", "ok")
+    return redirect(url_for("admin"))
+
+
+def _price_cents(text):
+    """'2.25', '$2.25', '75c' or '75 cents' -> cents, or None if it doesn't parse."""
+    t = text.strip().lower().replace("$", "").replace(" ", "")
+    try:
+        if t.endswith("cents"):
+            v = int(t[:-5])
+        elif t.endswith("c") and "." not in t:
+            v = int(t[:-1])
+        else:
+            v = int(round(float(t) * 100))
+    except ValueError:
+        return None
+    return v if 1 <= v <= 5000 else None
+
+
+@app.post("/admin/menu/add")
+@admin_required
+def admin_menu_add():
+    """Add an item, or change the price of an existing one (same name, ignoring capitals)."""
+    name, cents = norm(request.form.get("name", "")), _price_cents(request.form.get("price", ""))
+    if not (1 < len(name) <= 40) or "|" in name:
+        flash("Item name must be 2-40 characters.", "err")
+    elif name.casefold() == DEFAULT_CANDY.casefold():
+        flash("Jolly Rancher is built in. Its price depends on the color (10 cents any, 25 cents chosen).", "err")
+    elif cents is None:
+        flash("Enter a price like 1.50 (dollars) or 75c, between 1 cent and $50.", "err")
+    else:
+        with _write_lock, DB() as db:
+            items, hit = get_menu(db), None
+            for i, (n, _) in enumerate(items):
+                if n.casefold() == name.casefold():
+                    hit = i
+            if hit is not None:
+                items[hit] = (items[hit][0], cents)
+            elif len(items) >= 60:
+                flash("The menu is full (60 items). Remove one first.", "err")
+                return redirect(url_for("admin"))
+            else:
+                items.append((name, cents))
+            save_menu(db, items)
+        flash(f"{'Updated' if hit is not None else 'Added'} {name}: "
+              f"{'$%.2f' % (cents / 100) if cents >= 100 else str(cents) + ' cents'}.", "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/menu/remove")
+@admin_required
+def admin_menu_remove():
+    name = request.form.get("name", "")
+    with _write_lock, DB() as db:
+        items = get_menu(db)
+        if name == DEFAULT_CANDY or name not in [n for n, _ in items]:
+            flash("That item can't be removed.", "err")
+            return redirect(url_for("admin"))
+        save_menu(db, [(n, c) for n, c in items if n != name])
+        put_setting(db, "out_of_candy", "|".join(n for n in get_setting(db, "out_of_candy").split("|") if n and n != name))
+    flash(f"Removed {name} from the menu. Old orders for it stay in the list.", "ok")
     return redirect(url_for("admin"))
 
 
