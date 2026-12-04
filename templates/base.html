@@ -11,10 +11,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#ffffff">
 <script>
-// dark mode: remembered choice, otherwise follow the phone/computer setting
+// dark mode: remembered choice, otherwise light
 (function () {
   let t = null; try { t = localStorage.getItem('theme'); } catch (e) {}
-  if (t !== 'dark' && t !== 'light') t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  if (t !== 'dark' && t !== 'light') t = 'light';   // light is the default
   document.documentElement.dataset.theme = t;
 })();
 </script>
@@ -28,8 +28,8 @@
   html[data-theme=dark] .card{box-shadow:none}
   html[data-theme=dark] .swatch{border-color:var(--card)}
   html[data-theme=dark] #pushBar,html[data-theme=dark] #profWarn{background:#3a3010!important;border-color:#6b5a1a!important;color:#ffe9a8}
-  .top{padding-right:46px}
-  .themeBtn{position:absolute;top:10px;right:10px;z-index:50;width:38px;height:38px;border-radius:50%;padding:0;font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 6px rgba(0,0,0,.18)}
+  .top{padding-right:104px}
+  .themeBtn{position:absolute;top:10px;right:10px;z-index:50;padding:6px 12px;font-size:.8rem;border-radius:99px;line-height:1.2;box-shadow:0 1px 6px rgba(0,0,0,.18)}
   body{transition:background .25s}
   *{box-sizing:border-box}
   body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
@@ -87,12 +87,13 @@
   @media(max-width:600px){html{-webkit-text-size-adjust:100%}body{overflow-x:hidden}th,td{padding:8px 5px;font-size:.95rem}.wrap.wide{padding:20px 10px}}
 </style>
 </head>
-<body><button type="button" class="themeBtn" id="themeBtn" title="Switch dark / light mode" aria-label="Switch dark or light mode">&#127769;</button>
+<body>{% block themebtn %}<button type="button" class="themeBtn" id="themeBtn" title="Switch dark / light mode" aria-label="Switch dark or light mode">Dark mode</button>{% endblock %}
 {% block body %}{% endblock %}
 <script>
 (function () {
   const b = document.getElementById('themeBtn'), r = document.documentElement;
-  const show = () => { b.textContent = r.dataset.theme === 'dark' ? '\u2600\ufe0f' : '\ud83c\udf19'; const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = r.dataset.theme === 'dark' ? '#11141b' : '#ffffff'; };
+  if (!b || b.dataset.own) return;
+  const show = () => { b.textContent = r.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'; const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = r.dataset.theme === 'dark' ? '#11141b' : '#ffffff'; };
   b.addEventListener('click', () => { r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('theme', r.dataset.theme); } catch (e) {} show(); });
   show();
 })();
