@@ -26,3 +26,10 @@ Students get an alert when an admin replies and they are not looking at the site
   Render add `BREVO_API_KEY` and `EMAIL_FROM` (the verified sender). Optional: `EMAIL_FROM_NAME`.
   Students who signed up with an email get emails automatically; students who signed up with a phone number can add
   an email in the chat box. At most one email per person per 10 minutes.
+
+## Staff logins
+
+Staff (Jacky, Naveed, Darian, Mansack) log in at `/admin/login` by picking their name and typing a password.
+By default everyone uses `ADMIN_PASSWORD`. To give someone their own password, add an environment variable on Render:
+`STAFF_PASSWORD_JACKY`, `STAFF_PASSWORD_NAVEED`, `STAFF_PASSWORD_DARIAN`, `STAFF_PASSWORD_MANSACK`.
+Staff notifications use the same web-push keys as student alerts (nothing extra to set up).

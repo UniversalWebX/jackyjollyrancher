@@ -1,11 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Admin login{% endblock %}
+{% block title %}Staff login{% endblock %}
 {% block body %}
 <div class="wrap center">
   <img class="logo" src="/static/logo.png" alt="Jacky's Jolly Ranchers" width="260">
-  <h1>Admin login</h1>
+  <h1>Staff login</h1>
   {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
   <form class="card" method="post" style="text-align:left">
+    <label for="un">Who are you?</label>
+    <select id="un" name="username" required style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid #d2d7e2;border-radius:10px;background:#fff;color:var(--ink);margin:6px 0 12px">
+      {% for n in staff %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+    </select>
     <label for="pw">Password</label>
     <input id="pw" type="password" name="password" required autofocus>
     <button type="submit" class="primary full">Log in</button>

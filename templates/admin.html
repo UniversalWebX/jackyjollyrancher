@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Admin · Jolly Rancher Orders{% endblock %}
+{% block title %}Staff · Jolly Rancher Orders{% endblock %}
 {% block body %}
 <style>
   .tabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 10px;position:sticky;top:0;background:var(--bg,#fff);padding:6px 0;z-index:5;border-bottom:1px solid var(--line)}
@@ -33,6 +33,13 @@
   .wrap.wide .muted{font-size:13px}
   .wrap.wide .hr{margin:10px 0}
   .qty{display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:0 8px;font-weight:700;font-size:13px}
+  h3.ch{font-size:.95rem;margin:14px 0 4px}
+  .kpi{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff}
+  .kpi b{display:block;font-size:1.3rem;line-height:1.2}
+  .hb{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:.9rem}
+  .hb .l{flex:0 0 38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hb .bar{height:14px;border-radius:7px;background:var(--accent);min-width:2px}
+  .hb .v{white-space:nowrap}
   table.sheet input{width:100%;min-width:70px;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;font:inherit;font-size:14px}
   table.sheet input:hover{border-color:var(--line)}
   table.sheet input:focus{border-color:var(--accent);background:#fff;outline:none}
@@ -42,7 +49,7 @@
 </style>
 <div class="wrap wide">
   <div class="top">
-    <div class="row"><img class="logo sm" src="/static/logo.png" alt="Jacky's Jolly Ranchers"><h1>Orders</h1></div>
+    <div class="row"><img class="logo sm" src="/static/logo.png" alt="Jacky's Jolly Ranchers"><h1>Staff</h1><span class="muted" style="margin-left:4px">Hi, <strong>{{ staff }}</strong></span></div>
     <div class="row" style="gap:6px">
       <form method="post" action="/admin/backup/save" class="inline">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -62,12 +69,27 @@
     {% for cat, m in msgs %}<div class="msg {{ cat }}">{{ m }}</div>{% endfor %}
   {% endwith %}
 
+  <div id="pushBar" class="msg" style="display:none;background:#fff7e0;border:1px solid #f1d58a;margin:0 0 8px">
+    Get a notification on this device for new orders and messages.
+    <button type="button" class="sm primary" id="pushOn">Turn on notifications</button>
+    <button type="button" class="sm" id="pushLater">Not now</button>
+  </div>
+  <dialog id="pushDlg" style="border:none;border-radius:16px;padding:20px;max-width:340px;text-align:center">
+    <h2 style="margin:0 0 8px">Turn on notifications?</h2>
+    <p class="muted" style="margin:0 0 14px">Hi {{ staff }}! Get an alert on this device for new orders, student messages and staff chat, even when this page is closed.</p>
+    <button type="button" class="primary full" id="pushDlgOn">Yes, turn on</button>
+    <button type="button" class="full" id="pushDlgNo" style="margin-top:8px">Not now</button>
+  </dialog>
+
   <nav class="tabs" id="tabs">
     <button type="button" data-tab="orders" class="on">Orders <span id="tOrders" class="pill new" style="display:none"></span></button>
     <button type="button" data-tab="sales">Sales</button>
+    <button type="button" data-tab="stats">Stats</button>
     <button type="button" data-tab="menu">Menu &amp; stock</button>
-    <button type="button" data-tab="chat">Chat <span id="tChat" class="pill new" style="display:none"></span></button>
+    <button type="button" data-tab="chat">Students <span id="tChat" class="pill new" style="display:none"></span></button>
+    <button type="button" data-tab="team">Staff chat <span id="tTeam" class="pill new" style="display:none"></span></button>
     <button type="button" data-tab="people">People</button>
+    <button type="button" data-tab="logs">Logs</button>
     <button type="button" data-tab="settings">Settings</button>
   </nav>
 
@@ -139,6 +161,24 @@
 
   </section>
 
+  <section data-tab="stats" hidden>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap">
+      <h2 style="margin:0">Sales tracker</h2>
+      <select id="statDays" style="width:auto;padding:6px 10px;border:1px solid var(--line);border-radius:8px">
+        <option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option>
+      </select>
+    </div>
+    <div id="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0"></div>
+    <h3 class="ch">Money per day</h3><div id="chDaily"></div>
+    <h3 class="ch">Best sellers (pieces)</h3><div id="chItems"></div>
+    <h3 class="ch">Jolly Rancher colors</h3><div id="chColors"></div>
+    <h3 class="ch">Busiest hours (orders)</h3><div id="chHours"></div>
+    <h3 class="ch">Money by weekday (all time)</h3><div id="chWeek"></div>
+    <h3 class="ch">Top customers</h3><div id="chPeople"></div>
+  </div>
+  </section>
+
   <section data-tab="menu" hidden>
   <div class="card">
     <h2>Menu</h2>
@@ -168,6 +208,11 @@
 
   <section data-tab="settings" hidden>
   <div class="card">
+    <h2>Notifications on this device</h2>
+    <p class="muted" style="margin-top:0" id="pushState">Checking...</p>
+    <div id="pushRowAdmin"></div>
+  </div>
+  <div class="card">
     <h2>Where to collect: schedule PDF</h2>
     <p class="muted" style="margin-top:0" id="pdfState">{{ 'A schedule PDF is uploaded; signed-in students can open it from the order form.' if has_pdf else 'No PDF uploaded yet, so the button is hidden on the order form.' }}</p>
     <form method="post" action="/admin/schedule" enctype="multipart/form-data" class="row">
@@ -179,6 +224,37 @@
     <form method="post" action="/admin/schedule" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="remove" value="1"><button class="sm">Remove PDF</button></form></div>{% endif %}
   </div>
 
+  </section>
+
+  <section data-tab="team" hidden>
+  <div class="card">
+    <h2>Staff chat <span id="teamTotal" class="pill new" style="display:none"></span></h2>
+    <p class="muted" style="margin-top:0">Only staff can see this. Talk to everyone in the group chat, or message one person privately.</p>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">
+      <div id="teamThreads" style="flex:1 1 180px;border:1px solid var(--line);border-radius:10px"></div>
+      <div style="flex:2 1 280px">
+        <div id="teamTitle" class="muted">Pick a chat.</div>
+        <div id="teamThread" style="height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:8px;background:#fff;margin:6px 0"></div>
+        <div class="row" style="flex-wrap:nowrap">
+          <input id="teamText" type="text" maxlength="500" placeholder="Type a message" autocomplete="off" disabled style="flex:1;margin:0">
+          <button type="button" class="primary" id="teamSend" disabled>Send</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  </section>
+
+  <section data-tab="logs" hidden>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap">
+      <h2 style="margin:0">Activity log</h2>
+      <select id="logWho" style="width:auto;padding:6px 10px;border:1px solid var(--line);border-radius:8px">
+        <option value="">Everyone</option>{% for n in staff_list %}<option value="{{ n }}">{{ n }}</option>{% endfor %}<option value="(customer)">Customers</option>
+      </select>
+    </div>
+    <p class="muted" style="margin:4px 0 8px">Who did what, newest first (last 300). Chat message text is never logged.</p>
+    <table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody id="logRows"></tbody></table>
+  </div>
   </section>
 
   <section data-tab="people" hidden>
@@ -283,7 +359,7 @@ function drawThread(msgs){
     const mine = m.sender === 'admin';
     return `<div style="margin:4px 0;display:flex;flex-direction:column;align-items:${mine ? 'flex-end' : 'flex-start'}">
       <div style="max-width:85%;padding:6px 10px;border-radius:12px;white-space:pre-wrap;word-break:break-word;${mine ? 'background:var(--accent);color:#fff' : 'background:#eef0f4'}">${esc(m.body)}</div>
-      <span class="muted" style="font-size:11px">${mine ? 'Admin' : esc(curName)} · ${esc(new Date(m.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}))}</span></div>`;
+      <span class="muted" style="font-size:11px">${mine ? 'Staff' + (m.staff ? ' · ' + esc(m.staff) : '') : esc(curName)} · ${esc(new Date(m.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}))}</span></div>`;
   }).join('') : '<p class="muted" style="margin:4px">No messages yet.</p>';
   if (stick) el.scrollTop = el.scrollHeight;
 }
@@ -319,12 +395,151 @@ document.getElementById('replySend').addEventListener('click', sendReply);
 document.getElementById('replyText').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendReply(); } });
 loadThreads(); setInterval(() => { if (!document.hidden) loadThreads(); }, 5000);
 
+// ---- staff chat ----
+let teamWith = null;
+const ME = {{ staff|tojson }};
+function drawTeam(msgs){
+  const el = document.getElementById('teamThread'), stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+  el.innerHTML = msgs.length ? msgs.map(m => {
+    const mine = m.sender === ME;
+    return `<div style="margin:4px 0;display:flex;flex-direction:column;align-items:${mine ? 'flex-end' : 'flex-start'}">
+      <div style="max-width:85%;padding:6px 10px;border-radius:12px;white-space:pre-wrap;word-break:break-word;${mine ? 'background:var(--accent);color:#fff' : 'background:#eef0f4'}">${esc(m.body)}</div>
+      <span class="muted" style="font-size:11px">${mine ? 'You' : esc(m.sender)} · ${esc(new Date(m.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}))}</span></div>`;
+  }).join('') : '<p class="muted" style="margin:4px">No messages yet.</p>';
+  if (stick) el.scrollTop = el.scrollHeight;
+}
+async function openTeam(who, name){
+  teamWith = who;
+  document.getElementById('teamTitle').innerHTML = who === 'all' ? '<strong>Staff group chat</strong> (all staff)' : 'Private chat with <strong>' + esc(name) + '</strong>';
+  document.getElementById('teamText').disabled = false; document.getElementById('teamSend').disabled = false;
+  try { drawTeam((await getJSON('/admin/team/thread?with=' + encodeURIComponent(who))).messages); } catch(e){}
+  loadTeam();
+}
+async function loadTeam(first){
+  try {
+    const d = await getJSON('/admin/team');
+    const tot = document.getElementById('teamTotal'); tot.textContent = d.unread + ' new'; tot.style.display = d.unread ? '' : 'none';
+    const tt = document.getElementById('tTeam'); tt.textContent = d.unread; tt.style.display = d.unread ? '' : 'none';
+    const box = document.getElementById('teamThreads');
+    box.innerHTML = d.threads.map(t =>
+      `<div class="thr" data-w="${esc(t.who)}" data-n="${esc(t.name)}" style="padding:8px 10px;cursor:pointer;border-bottom:1px solid var(--line);${t.who === teamWith ? 'background:#eef0f4' : ''}">
+        <strong>${t.who === 'all' ? '\u{1F465} ' : ''}${esc(t.name)}</strong>${t.unread ? ' <span class="pill new">' + t.unread + '</span>' : ''}<br><span class="muted" style="font-size:12px">${esc(t.last)}</span></div>`).join('');
+    box.querySelectorAll('.thr').forEach(e => e.addEventListener('click', () => openTeam(e.dataset.w, e.dataset.n)));
+    if (teamWith && !document.querySelector('section[data-tab="team"]').hidden) drawTeam((await getJSON('/admin/team/thread?with=' + encodeURIComponent(teamWith))).messages);
+    else if (!teamWith && first !== false && !document.querySelector('section[data-tab="team"]').hidden) openTeam('all', 'Staff group chat');
+  } catch(e){}
+}
+async function sendTeam(){
+  const inp = document.getElementById('teamText'), body = inp.value.trim();
+  if (!teamWith || !body) return;
+  const res = await salePost('/admin/team/send', {with: teamWith, body});
+  if (res.ok) { inp.value = ''; drawTeam(res.body.messages); loadTeam(false); } else alert(res.body.error || 'Could not send.');
+}
+document.getElementById('teamSend').addEventListener('click', sendTeam);
+document.getElementById('teamText').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendTeam(); } });
+setInterval(() => { if (!document.hidden) loadTeam(false); }, 5000);
+loadTeam(false);
+
+// ---- activity log ----
+async function loadLogs(){
+  try {
+    const d = await getJSON('/admin/logs?staff=' + encodeURIComponent(document.getElementById('logWho').value));
+    document.getElementById('logRows').innerHTML = d.logs.length ? d.logs.map(l =>
+      `<tr><td style="white-space:nowrap">${esc(new Date(l.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}))}</td><td><strong>${esc(l.staff)}</strong></td><td>${esc(l.action)}</td><td class="muted">${esc(l.detail)}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted">Nothing logged yet.</td></tr>';
+  } catch(e){}
+}
+document.getElementById('logWho').addEventListener('change', loadLogs);
+
+// ---- stats / charts ----
+const usd2 = c => '$' + (c / 100).toFixed(2);
+function hbars(id, rows, valFmt){
+  const el = document.getElementById(id), max = Math.max(1, ...rows.map(r => r.value));
+  el.innerHTML = rows.length ? rows.map(r => `<div class="hb"><span class="l" title="${esc(r.label)}">${esc(r.label)}</span><span style="flex:1"><div class="bar" style="width:${Math.max(1, r.value / max * 100)}%"></div></span><span class="v">${valFmt(r)}</span></div>`).join('') : '<p class="muted">No data yet.</p>';
+}
+function colChart(id, labels, vals, fmt){
+  const el = document.getElementById(id), W = 640, H = 170, pad = 22, n = vals.length, max = Math.max(1, ...vals), bw = (W - pad) / n;
+  let svg = `<svg viewBox="0 0 ${W} ${H + 24}" width="100%" role="img" style="display:block">`;
+  [0, .5, 1].forEach(f => { const y = H - f * (H - 10); svg += `<line x1="${pad}" x2="${W}" y1="${y}" y2="${y}" stroke="#e3e6ee"/><text x="0" y="${y + 4}" font-size="10" fill="#7a8194">${esc(fmt(max * f))}</text>`; });
+  vals.forEach((v, i) => {
+    const h = v / max * (H - 10), x = pad + i * bw + bw * .15;
+    svg += `<rect x="${x}" y="${H - h}" width="${bw * .7}" height="${Math.max(h, v ? 2 : 0)}" rx="2" fill="var(--accent)"><title>${esc(labels[i])}: ${esc(fmt(v))}</title></rect>`;
+    if (n <= 14 || i % Math.ceil(n / 10) === 0) svg += `<text x="${x + bw * .35}" y="${H + 14}" font-size="10" text-anchor="middle" fill="#7a8194">${esc(labels[i])}</text>`;
+  });
+  el.innerHTML = svg + '</svg>';
+}
+async function loadStats(){
+  try {
+    const d = await getJSON('/admin/stats?days=' + document.getElementById('statDays').value), k = d.kpi;
+    document.getElementById('kpis').innerHTML = [
+      ['All-time sales', usd2(k.total)], ['Paid', usd2(k.paid)], ['Unpaid', usd2(k.unpaid)], ['Pieces sold', k.pieces],
+      ['Last ' + d.days + ' days', usd2(k.range_total)], ['Avg per sales day', usd2(k.avg_day)], ['Best day', k.best_day ? usd2(k.best_cents) + '<span class="muted" style="font-size:12px;font-weight:400"> ' + esc(k.best_day) + '</span>' : '-']
+    ].map(([a, b]) => `<div class="kpi"><span class="muted">${a}</span><b>${b}</b></div>`).join('');
+    colChart('chDaily', d.daily.map(x => x.day.slice(5)), d.daily.map(x => x.cents), c => usd2(c));
+    hbars('chItems', d.items.map(x => ({label: x.label, value: x.pieces, cents: x.cents})), r => r.value + ' · ' + usd2(r.cents));
+    hbars('chColors', d.colors.map(x => ({label: x.label === 'Any' ? 'Any color' : x.label, value: x.pieces, cents: x.cents})), r => r.value + ' · ' + usd2(r.cents));
+    colChart('chHours', d.hours.map((_, i) => i), d.hours, c => String(Math.round(c)));
+    colChart('chWeek', ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], d.weekdays, c => usd2(c));
+    hbars('chPeople', d.people.map(x => ({label: x.label, value: x.cents, pieces: x.pieces})), r => usd2(r.value) + ' · ' + r.pieces);
+  } catch(e){}
+}
+document.getElementById('statDays').addEventListener('change', loadStats);
+
+const jpostA = (url, obj) => fetch(url, {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF': CSRF, 'Content-Type': 'application/json'}, body: JSON.stringify(obj)});
+// ---- staff push notifications ----
+(async function(){
+  const bar = document.getElementById('pushBar'), dlg = document.getElementById('pushDlg'), state = document.getElementById('pushState'), row = document.getElementById('pushRowAdmin');
+  const key2arr = k => { const p = '='.repeat((4 - k.length % 4) % 4), r = atob((k + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+  let st; try { st = await getJSON('/admin/push/status'); } catch(e){ state.textContent = 'Could not check.'; return; }
+  if (!(st.push && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
+    state.textContent = "This browser can't show notifications. On iPhone: tap Share, then Add to Home Screen, and open the site from there."; return;
+  }
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  async function subscribe(){
+    const s = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key2arr(st.key)});
+    const r = await jpostA('/admin/push/subscribe', s.toJSON()); if (!r.ok) throw 0;
+  }
+  async function turnOn(){
+    try { if (await Notification.requestPermission() === 'granted') await subscribe(); } catch(e){ alert("Couldn't turn on notifications on this device."); }
+    draw();
+  }
+  async function draw(){
+    const sub = await reg.pushManager.getSubscription();
+    bar.style.display = 'none'; row.textContent = '';
+    if (Notification.permission === 'denied') { state.textContent = 'Notifications are blocked for this site in your browser settings.'; return; }
+    if (sub) {
+      if (st.devices === 0) { try { await subscribe(); } catch(e){} }            // make sure the server knows this device
+      state.textContent = 'Notifications are ON for this device (' + st.staff + ').';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'sm'; b.textContent = 'Turn off';
+      b.addEventListener('click', async () => { await jpostA('/admin/push/unsubscribe', {endpoint: sub.endpoint}).catch(() => {}); await sub.unsubscribe(); draw(); });
+      row.append(b);
+    } else {
+      state.textContent = 'Notifications are off on this device.';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'sm primary'; b.textContent = 'Turn on notifications'; b.addEventListener('click', turnOn); row.append(b);
+      if (!sessionStorage.getItem('pushLater')) bar.style.display = '';
+    }
+  }
+  document.getElementById('pushOn').addEventListener('click', turnOn);
+  document.getElementById('pushLater').addEventListener('click', () => { try { sessionStorage.setItem('pushLater', '1'); } catch(e){} bar.style.display = 'none'; });
+  document.getElementById('pushDlgOn').addEventListener('click', () => { dlg.close(); turnOn(); });
+  document.getElementById('pushDlgNo').addEventListener('click', () => dlg.close());
+  await draw();
+  // right after logging in, ask straight away
+  if (/[?&]welcome=1/.test(location.search)) {
+    history.replaceState(null, '', location.pathname);
+    if (Notification.permission === 'default' && !(await reg.pushManager.getSubscription())) dlg.showModal();
+  }
+})();
+
 // ---- tabs ----
 function showTab(t){
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('section[data-tab]').forEach(s => s.hidden = s.dataset.tab !== t);
   try { sessionStorage.setItem('adminTab', t); } catch(e){}
   if (t === 'sales') { loadSales(); loadGrid(); }
+  if (t === 'stats') loadStats();
+  if (t === 'logs') loadLogs();
+  if (t === 'team') loadTeam();
 }
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 try { showTab(sessionStorage.getItem('adminTab') || 'orders'); } catch(e){ showTab('orders'); }
