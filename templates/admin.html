@@ -1,24 +1,87 @@
 {% extends "base.html" %}
 {% block title %}Staff · Jolly Rancher Orders{% endblock %}
+{% block themekey %}'themeStaff'{% endblock %}
+{% block themedef %}'dark'{% endblock %}
+{% block themebtn %}{% endblock %}
 {% block body %}
 <style>
-  .tabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 10px;position:sticky;top:0;background:var(--bg,#fff);padding:6px 0;z-index:5;border-bottom:1px solid var(--line)}
-  .tabs button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer}
-  .tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+  :root{--side:#fff;--sideink:#2a2540;--sideline:#ece9f6;--card2:#faf9ff;--shadow:0 1px 2px rgba(36,26,77,.05),0 8px 24px rgba(36,26,77,.06);--a1:#6c4cf0;--a2:#e5287a}
+  html[data-theme=dark]{--side:#14111f;--sideink:#e9e6f7;--sideline:#262238;--card2:#1e1a30;--shadow:0 1px 2px rgba(0,0,0,.4);--bg:#0e0c18!important;--card:#181427;--line:#2b2641;--soft:#262139;--field:#201b33;--field-line:#3a3358;--hover:#241f3a;--muted:#a49fc0}
+  body{background:var(--bg)}
+  .shell{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
+  .side{background:var(--side);border-right:1px solid var(--sideline);padding:18px 14px;display:flex;flex-direction:column;gap:14px;position:sticky;top:0;height:100vh;overflow-y:auto;color:var(--sideink)}
+  .side .brand{display:flex;align-items:center;gap:10px;padding:2px 6px}
+  .side .brand img{width:62px;height:auto}
+  .side .brand b{display:block;font-size:1.02rem;line-height:1.1}.side .brand span{font-size:.78rem;color:var(--muted)}
+  .tabs{display:flex;flex-direction:column;gap:1px}
+  .tabs .grp{font-size:.68rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);padding:8px 10px 2px}
+  .tabs button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:none;color:var(--sideink);border-radius:10px;padding:7px 10px;font:inherit;font-size:.93rem;font-weight:600;cursor:pointer}
+  .tabs button:hover{background:var(--hover)}
+  .tabs button.on{background:linear-gradient(135deg,var(--a1),var(--a2));color:#fff;box-shadow:0 4px 14px rgba(108,76,240,.35)}
+  .tabs button .pill{margin-left:auto}
+  .tabs button.on .pill{background:#fff;color:#c2185b}
+  .me{margin-top:auto;border-top:1px solid var(--sideline);padding-top:12px;display:flex;flex-direction:column;gap:8px}
+  .me .who{display:flex;align-items:center;gap:10px}
+  .me .av{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--a1),var(--a2));color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800}
+  .me .who span{font-size:.8rem;color:var(--muted);display:block;line-height:1.1}
+  .me .btns{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .me button{width:100%}
+  .main{min-width:0;padding:0 26px 40px}
+  .bar{display:flex;align-items:center;gap:14px;padding:18px 0 14px;position:sticky;top:0;background:var(--bg);z-index:8;flex-wrap:wrap}
+  .bar h1{margin:0;font-size:1.55rem;letter-spacing:-.02em}
+  .bar .st{margin-left:auto;text-align:right;font-size:.78rem;color:var(--muted);line-height:1.3}
+  .bar .st p{margin:0}
+  #menuBtn{display:none}
   section[hidden]{display:none}
-  @media(max-width:700px){
+  .card{border-radius:16px;box-shadow:var(--shadow);margin:0 0 16px;padding:18px 20px}
+  .card h2{font-size:1.05rem;margin:0 0 8px}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
+  .grid2 .card{margin:0}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:16px}
+  .kpi{border:1px solid var(--line);border-radius:16px;padding:14px 16px;background:var(--card);box-shadow:var(--shadow);position:relative;overflow:hidden}
+  .kpi .muted{font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
+  .kpi b{display:block;font-size:1.65rem;line-height:1.25;letter-spacing:-.02em}
+  .kpi.hot{background:linear-gradient(135deg,var(--a1),var(--a2));border:0;color:#fff}.kpi.hot .muted{color:rgba(255,255,255,.85)}
+  table{margin-top:6px}
+  th{background:var(--card2);position:sticky;top:0}
+  th:first-child{border-radius:10px 0 0 10px}th:last-child{border-radius:0 10px 10px 0}
+  tbody tr:hover td{background:var(--card2)}
+  input[type=text],input[type=number],input[type=date],input[type=time],input[type=email],input[type=password],select{border-radius:12px}
+  .row{gap:8px}
+  .qty{display:inline-block;background:linear-gradient(135deg,var(--a1),var(--a2));color:#fff;border-radius:999px;padding:0 9px;font-weight:700;font-size:13px}
+  h3.ch{font-size:.95rem;margin:16px 0 6px}
+  .hb{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:.9rem}
+  .hb .l{flex:0 0 38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hb .bar{height:12px;border-radius:7px;background:linear-gradient(90deg,var(--a1),var(--a2));min-width:2px}
+  .hb .v{white-space:nowrap}
+  button.primary{background:linear-gradient(135deg,var(--a1),var(--a2));border:0}
+  button.primary:hover{filter:brightness(1.08);background:linear-gradient(135deg,var(--a1),var(--a2))}
+  table.sheet input{width:100%;min-width:70px;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;font:inherit;font-size:14px;color:var(--ink)}
+  table.sheet input:hover{border-color:var(--line)}
+  table.sheet input:focus{border-color:var(--a1);background:var(--card);outline:none;box-shadow:none}
+  table.sheet input.bad{border-color:#c0392b;background:rgba(192,57,43,.15)}
+  table.sheet td.n input{min-width:60px;width:70px;text-align:right}
+  table.sheet td.d input{min-width:120px}
+  .hr{margin:12px 0}
+  .scrim{display:none}
+  @media(max-width:900px){
     html{-webkit-text-size-adjust:100%}
     body{overflow-x:hidden}
-    .wrap.wide{padding:14px 12px}
-    .wrap.wide .card{padding:12px}
-    .wrap.wide .muted{font-size:.9rem}
-    .wrap.wide h1{font-size:1.5rem}
-    .wrap.wide button.sm,.wrap.wide a.btn.sm{font-size:.95rem;padding:8px 12px}
-    .tabs button{font-size:1rem;padding:8px 14px}
+    .shell{display:block}
+    .side{position:fixed;left:0;top:0;bottom:0;width:272px;z-index:40;transform:translateX(-102%);transition:transform .2s;box-shadow:6px 0 30px rgba(0,0,0,.35)}
+    body.nav-open .side{transform:none}
+    body.nav-open .scrim{display:block;position:fixed;inset:0;background:rgba(10,8,25,.55);z-index:35}
+    #menuBtn{display:inline-block}
+    .main{padding:0 12px 30px}
+    .bar{padding:12px 0 10px}.bar h1{font-size:1.25rem}.bar .st{display:none}
+    .card{padding:14px}
+    .grid2{grid-template-columns:1fr}
+    .muted{font-size:.9rem}
+    button.sm,a.btn.sm{font-size:.95rem;padding:8px 12px}
     /* tables become one card per row so nothing is cut off */
     table:not(.sheet),table:not(.sheet) tbody{display:block;width:100%}
     table:not(.sheet) thead{display:none}
-    table:not(.sheet) tr{display:block;border:1px solid var(--line);border-radius:10px;margin:8px 0;padding:8px 10px;background:var(--card)}
+    table:not(.sheet) tr{display:block;border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:8px 10px;background:var(--card2)}
     table:not(.sheet) td{display:block;border:0;padding:3px 0;font-size:1rem;text-align:left!important}
     table:not(.sheet) td:empty{display:none}
     table:not(.sheet) td form{display:inline-block;margin:6px 6px 0 0}
@@ -27,43 +90,46 @@
     .row{flex-wrap:wrap}
     .row input[type=text],.row input[type=number]{flex:1 1 100%!important;max-width:none!important}
   }
-  .wrap.wide .card{padding:12px 14px;margin-bottom:10px}
-  .wrap.wide .card h2{font-size:17px;margin:0 0 6px}
-  .wrap.wide table th,.wrap.wide table td{padding:4px 6px}
-  .wrap.wide .muted{font-size:13px}
-  .wrap.wide .hr{margin:10px 0}
-  .qty{display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:0 8px;font-weight:700;font-size:13px}
-  h3.ch{font-size:.95rem;margin:14px 0 4px}
-  .kpi{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card)}
-  .kpi b{display:block;font-size:1.3rem;line-height:1.2}
-  .hb{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:.9rem}
-  .hb .l{flex:0 0 38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .hb .bar{height:14px;border-radius:7px;background:var(--accent);min-width:2px}
-  .hb .v{white-space:nowrap}
-  table.sheet input{width:100%;min-width:70px;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;font:inherit;font-size:14px}
-  table.sheet input:hover{border-color:var(--line)}
-  table.sheet input:focus{border-color:var(--accent);background:var(--card);outline:none}
-  table.sheet input.bad{border-color:#c0392b;background:#fdecea}
-  table.sheet td.n input{min-width:60px;width:70px;text-align:right}
-  table.sheet td.d input{min-width:120px}
 </style>
-<div class="wrap wide">
-  <div class="top">
-    <div class="row"><img class="logo sm" src="/static/logo.png" alt="Jacky's Jolly Ranchers"><h1>Staff</h1><span class="muted" style="margin-left:4px">Hi, <strong>{{ staff }}</strong></span></div>
-    <div class="row" style="gap:6px">
-      <form method="post" action="/admin/backup/save" class="inline">
-        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <button class="sm primary" title="Save everything to GitHub right now">Save now</button>
-      </form>
-      <form method="post" action="/admin/logout" class="inline">
-        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-        <button class="sm">Log out</button>
-      </form>
+<div class="shell">
+<aside class="side" id="side">
+  <div class="brand"><img src="/static/logo.png" alt="Jacky's Jolly Ranchers"><div><b>Jolly Rancher</b><span>Staff panel</span></div></div>
+  <nav class="tabs" id="tabs">
+    <div class="grp">Today</div>
+    <button type="button" data-tab="overview" class="on">Overview</button>
+    <button type="button" data-tab="orders">Orders <span id="tOrders" class="pill new" style="display:none"></span></button>
+    <div class="grp">Customers</div>
+    <button type="button" data-tab="chat">Students chat <span id="tChat" class="pill new" style="display:none"></span></button>
+    <button type="button" data-tab="people">People</button>
+    <div class="grp">Money</div>
+    <button type="button" data-tab="sales">Sales</button>
+    <button type="button" data-tab="stats">Stats</button>
+    <button type="button" data-tab="profits">Profits</button>
+    <div class="grp">Stock</div>
+    <button type="button" data-tab="shopping">Shopping &amp; restocks <span id="tShop" class="pill new" style="display:none"></span></button>
+    <button type="button" data-tab="menu">Menu &amp; stock</button>
+    <div class="grp">Team</div>
+    <button type="button" data-tab="team">Staff chat <span id="tTeam" class="pill new" style="display:none"></span></button>
+    <button type="button" data-tab="logs">Activity log</button>
+    <button type="button" data-tab="settings">Settings</button>
+  </nav>
+  <div class="me">
+    <div class="who"><div class="av">{{ staff[0] }}</div><div><strong>{{ staff }}</strong><span>Signed in</span></div></div>
+    <div class="btns">
+      <button type="button" class="sm" id="themeBtn" data-own="1" title="Switch dark / light mode"><span id="themeTxt">Light mode</span></button>
+      <form method="post" action="/admin/backup/save" class="inline"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="sm primary" title="Save everything to GitHub right now">Save now</button></form>
     </div>
+    <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="sm">Log out</button></form>
+    <a class="btn sm" href="/" style="text-align:center">View shop</a>
   </div>
-
-  <p class="muted" id="backup" style="margin:0 0 2px;font-size:13px;{% if 'problem' in backup or 'off' in backup %}color:#9b1c1f;font-weight:700{% endif %}">{{ backup }}</p>
-  <p class="muted" id="verify" style="margin:0 0 8px;font-size:13px">{{ verify }}</p>
+</aside>
+<div class="scrim" id="scrim"></div>
+<div class="main">
+  <header class="bar">
+    <button type="button" class="sm" id="menuBtn">Menu</button>
+    <h1 id="pageTitle">Overview</h1>
+    <div class="st"><p id="backup" style="{% if 'problem' in backup or 'off' in backup %}color:#ff6b72;font-weight:700{% endif %}">{{ backup }}</p><p id="verify">{{ verify }}</p></div>
+  </header>
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
     {% for cat, m in msgs %}<div class="msg {{ cat }}">{{ m }}</div>{% endfor %}
@@ -81,19 +147,17 @@
     <button type="button" class="full" id="pushDlgNo" style="margin-top:8px">Not now</button>
   </dialog>
 
-  <nav class="tabs" id="tabs">
-    <button type="button" data-tab="orders" class="on">Orders <span id="tOrders" class="pill new" style="display:none"></span></button>
-    <button type="button" data-tab="sales">Sales</button>
-    <button type="button" data-tab="stats">Stats</button>
-    <button type="button" data-tab="profits">Profits</button>
-    <button type="button" data-tab="shopping">Shopping list <span id="tShop" class="pill new" style="display:none"></span></button>
-    <button type="button" data-tab="menu">Menu &amp; stock</button>
-    <button type="button" data-tab="chat">Students <span id="tChat" class="pill new" style="display:none"></span></button>
-    <button type="button" data-tab="team">Staff chat <span id="tTeam" class="pill new" style="display:none"></span></button>
-    <button type="button" data-tab="people">People</button>
-    <button type="button" data-tab="logs">Logs</button>
-    <button type="button" data-tab="settings">Settings</button>
-  </nav>
+  <section data-tab="overview">
+    <div class="kpis" id="ovKpis"></div>
+    <div class="grid2">
+      <div class="card"><h2>Orders to fulfil</h2><div id="ovOrders"><p class="muted">Loading...</p></div></div>
+      <div class="card"><h2>Money, last 14 days</h2><div id="ovChart"></div></div>
+    </div>
+    <div class="grid2" style="margin-top:16px">
+      <div class="card"><h2>Next restocks</h2><div id="ovRestock"></div></div>
+      <div class="card"><h2>Out of stock</h2><div id="ovStock"></div></div>
+    </div>
+  </section>
 
   <section data-tab="orders">
   <div class="card">
@@ -373,6 +437,7 @@
   </div>
   </section>
 </div>
+</div>
 
 <script>
 const CSRF = {{ csrf_token()|tojson }};
@@ -382,6 +447,7 @@ function btn(action, fields, label, cls){
   return `<form class="inline" method="post" action="${action}"><input type="hidden" name="csrf" value="${CSRF}">${f}<button class="sm ${cls}">${label}</button></form>`;
 }
 function render(d){
+  window.__d = d;
   document.getElementById('count').textContent = `${d.today_count} pieces today (${d.day}) · refreshes every 10 seconds`;
   document.getElementById('backup').textContent = d.backup;
   document.getElementById('verify').textContent = d.verify;
@@ -399,7 +465,7 @@ function render(d){
   document.getElementById('rosterN') && (document.getElementById('rosterN').textContent = d.roster_n);
   document.getElementById('menuRows').innerHTML = d.menu.map(m =>
     `<tr><td><strong>${esc(m.name)}</strong></td><td>${m.cents == null ? 'by color' : (m.cents >= 100 ? '$' + (m.cents / 100).toFixed(2) : m.cents + ' cents')}</td>
-     <td>${m.photo ? '<img src="/photo?n=' + encodeURIComponent(m.name) + '&t=' + Date.now() + '" alt="" style="width:34px;height:34px;object-fit:cover;border-radius:6px;vertical-align:middle"> ' : ''}<button type="button" class="sm" data-photo="${esc(m.name)}">${m.photo ? 'Change photo' : 'Add photo'}</button>${m.photo ? ' <button type="button" class="sm" data-photodel="' + esc(m.name) + '">Remove photo</button>' : ''}</td>
+     <td>${m.photo ? '<img src="/photo?n=' + encodeURIComponent(m.name) + '&t=' + Date.now() + '" alt="" style="width:38px;height:38px;object-fit:cover;border-radius:8px;vertical-align:middle;background:#fff"> ' : (m.builtin ? '<img src="/static/products/' + m.builtin + '.webp" alt="" style="width:38px;height:38px;object-fit:contain;border-radius:8px;vertical-align:middle;background:#fff"> ' : '')}<button type="button" class="sm" data-photo="${esc(m.name)}">${m.photo ? 'Change photo' : 'Add photo'}</button>${m.photo ? ' <button type="button" class="sm" data-photodel="' + esc(m.name) + '">Remove photo</button>' : ''}</td>
      <td style="text-align:right">${m.cents == null ? '' : btn('/admin/menu/remove', {name: m.name}, 'Remove', '')}</td></tr>`).join('');
   document.getElementById('candyStock').innerHTML = d.candy_stock.map(s =>
     `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.candy)}</strong>
@@ -753,10 +819,15 @@ setInterval(() => { if (!document.hidden) loadRestocks(); }, 15000);
 })();
 
 // ---- tabs ----
+const TITLES = {overview: 'Overview', orders: 'Orders', chat: 'Students chat', people: 'People', sales: 'Sales', stats: 'Stats', profits: 'Profits', shopping: 'Shopping & restocks', menu: 'Menu & stock', team: 'Staff chat', logs: 'Activity log', settings: 'Settings'};
 function showTab(t){
+  if (!TITLES[t]) t = 'overview';
+  document.body.classList.remove('nav-open');
+  document.getElementById('pageTitle').textContent = TITLES[t]; window.scrollTo(0, 0);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('section[data-tab]').forEach(s => s.hidden = s.dataset.tab !== t);
   try { sessionStorage.setItem('adminTab', t); } catch(e){}
+  if (t === 'overview') loadOverview();
   if (t === 'sales') { loadSales(); loadGrid(); }
   if (t === 'stats') loadStats();
   if (t === 'profits') loadProfits();
@@ -765,7 +836,40 @@ function showTab(t){
   if (t === 'team') loadTeam();
 }
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
-try { showTab(sessionStorage.getItem('adminTab') || 'orders'); } catch(e){ showTab('orders'); }
+try { showTab(sessionStorage.getItem('adminTab') || 'overview'); } catch(e){ showTab('overview'); }
+document.getElementById('menuBtn').addEventListener('click', () => document.body.classList.add('nav-open'));
+document.getElementById('scrim').addEventListener('click', () => document.body.classList.remove('nav-open'));
+(function () {
+  const b = document.getElementById('themeBtn'), t = document.getElementById('themeTxt'), r = document.documentElement;
+  const sync = () => { t.textContent = r.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'; };
+  b.addEventListener('click', () => { r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem(window.THEME_KEY, r.dataset.theme); } catch (e) {} sync(); });
+  sync();
+})();
+
+// ---- overview ----
+async function loadOverview(){
+  if (document.querySelector('section[data-tab="overview"]').hidden) return;
+  const d = window.__d; if (!d) return;
+  const open = d.orders.filter(o => o.status !== 'done');
+  document.getElementById('ovOrders').innerHTML = open.length ? open.slice(0, 6).map(o =>
+    `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:8px 0;border-top:1px solid var(--line)"><div><strong>${esc(o.name)}</strong> <span class="qty">${o.qty}\u00d7</span> ${esc(o.candy)}${o.color && o.color !== 'Any' ? ' <span class="muted">(' + esc(o.color) + ')</span>' : ''}<div class="muted">${esc(o.pickup || '')}</div></div>
+     ${btn('/admin/order/' + o.id + '/status', {status: 'done', ids: o.ids.join(',')}, 'Fulfilled', 'primary')}</div>`).join('') + (open.length > 6 ? '<p class="muted" style="margin:8px 0 0">+ ' + (open.length - 6) + ' more in Orders</p>' : '')
+    : '<p class="muted">Nothing waiting. All caught up.</p>';
+  const out = (d.candy_stock || []).filter(s => s.out).map(s => s.candy).concat((d.stock || []).filter(s => s.out).map(s => s.color + ' Jolly Rancher'));
+  document.getElementById('ovStock').innerHTML = out.length ? out.map(n => '<span class="pill new" style="margin:2px 4px 2px 0">' + esc(n) + '</span>').join('') : '<p class="muted">Everything is in stock.</p>';
+  try {
+    const s = await getJSON('/admin/stats?days=14'), k = s.kpi;
+    document.getElementById('ovKpis').innerHTML = [
+      ['Orders waiting', open.length, 'hot'], ['Pieces today', d.today_count, ''], ['Sales, last 14 days', usd2(k.range_total), ''], ['Unpaid', usd2(k.unpaid), '']
+    ].map(([a, b, c]) => `<div class="kpi ${c}"><span class="muted">${a}</span><b>${b}</b></div>`).join('');
+    colChart('ovChart', s.daily.map(x => x.day.slice(5)), s.daily.map(x => x.cents), c => usd2(c));
+  } catch (e) {}
+  try {
+    const r = await getJSON('/admin/restocks'), up = r.restocks.filter(x => !x.done).slice(0, 4);
+    document.getElementById('ovRestock').innerHTML = up.length ? up.map(x => `<div style="padding:7px 0;border-top:1px solid var(--line)"><strong style="${x.overdue ? 'color:#e5484d' : ''}">${esc(new Date(x.day + 'T12:00:00').toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'}))}${x.time ? ' ' + esc(x.time) : ''}${x.overdue ? ' (overdue)' : ''}</strong> <span class="muted">${x.who ? esc(x.who) : 'anyone'}</span>${x.items.length ? '<div class="muted">' + x.items.map(esc).join(', ') + '</div>' : ''}</div>`).join('') : '<p class="muted">No restocks scheduled. Plan one in Shopping &amp; restocks.</p>';
+  } catch (e) {}
+}
+setInterval(() => { if (!document.hidden) loadOverview(); }, 20000);
 
 // ---- weekly grid ----
 const usd = v => typeof v === 'number' ? '$' + v.toFixed(2) : '$0.00';

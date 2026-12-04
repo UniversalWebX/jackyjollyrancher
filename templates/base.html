@@ -11,10 +11,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#ffffff">
 <script>
-// dark mode: remembered choice, otherwise light
+window.THEME_KEY = {% block themekey %}'theme'{% endblock %}; window.THEME_DEF = {% block themedef %}'light'{% endblock %};
+// dark mode: remembered choice, otherwise this page's default (light for the shop, dark for staff pages)
 (function () {
-  let t = null; try { t = localStorage.getItem('theme'); } catch (e) {}
-  if (t !== 'dark' && t !== 'light') t = 'light';   // light is the default
+  let t = null; try { t = localStorage.getItem(window.THEME_KEY); } catch (e) {}
+  if (t !== 'dark' && t !== 'light') t = window.THEME_DEF;
   document.documentElement.dataset.theme = t;
 })();
 </script>
@@ -94,7 +95,7 @@
   const b = document.getElementById('themeBtn'), r = document.documentElement;
   if (!b || b.dataset.own) return;
   const show = () => { b.textContent = r.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'; const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = r.dataset.theme === 'dark' ? '#11141b' : '#ffffff'; };
-  b.addEventListener('click', () => { r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('theme', r.dataset.theme); } catch (e) {} show(); });
+  b.addEventListener('click', () => { r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem(window.THEME_KEY, r.dataset.theme); } catch (e) {} show(); });
   show();
 })();
 </script></body>
