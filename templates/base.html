@@ -10,9 +10,26 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#ffffff">
+<script>
+// dark mode: remembered choice, otherwise follow the phone/computer setting
+(function () {
+  let t = null; try { t = localStorage.getItem('theme'); } catch (e) {}
+  if (t !== 'dark' && t !== 'light') t = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  document.documentElement.dataset.theme = t;
+})();
+</script>
 <title>{% block title %}Jolly Rancher Orders{% endblock %}</title>
 <style>
-  :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ee;--accent:#e5484d;--accent-d:#c93a3f;--ring:rgba(229,72,77,.15)}
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--muted:#6b7385;--line:#e4e7ee;--soft:#eef0f4;--field:#fff;--field-line:#d2d7e2;--hover:#f1f3f7;--accent:#e5484d;--accent-d:#c93a3f;--ring:rgba(229,72,77,.15)}
+  html[data-theme=dark]{color-scheme:dark;--bg:#11141b!important;--card:#1a1f2b;--ink:#e8ebf2;--muted:#9aa3b6;--line:#2d3446;--soft:#2a3144;--field:#222838;--field-line:#3a435a;--hover:#262d3e}
+  html[data-theme=dark] .err{background:#3a1c1f;color:#ffb3b6;border-color:#6b2a2e}
+  html[data-theme=dark] .ok{background:#16301f;color:#9be3b4;border-color:#235a37}
+  html[data-theme=dark] .pill.new{background:#4a3a10;color:#ffd77a}html[data-theme=dark] .pill.done{background:#173a24;color:#9be3b4}
+  html[data-theme=dark] .card{box-shadow:none}
+  html[data-theme=dark] .swatch{border-color:var(--card)}
+  html[data-theme=dark] #pushBar,html[data-theme=dark] #profWarn{background:#3a3010!important;border-color:#6b5a1a!important;color:#ffe9a8}
+  .top{padding-right:46px}
+  .themeBtn{position:absolute;top:10px;right:10px;z-index:50;width:38px;height:38px;border-radius:50%;padding:0;font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 6px rgba(0,0,0,.18)}
   body{transition:background .25s}
   *{box-sizing:border-box}
   body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
@@ -22,10 +39,10 @@
   h2{font-size:1.05rem;margin:0 0 4px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px;margin:18px 0;box-shadow:0 1px 2px rgba(20,30,50,.04),0 6px 20px rgba(20,30,50,.04)}
   label{font-size:.9rem;font-weight:600}
-  input[type=text],input[type=tel],input[type=email],input[type=password],input[type=number]{width:100%;padding:11px 12px;font-size:1rem;border:1px solid #d2d7e2;border-radius:10px;background:#fff;color:var(--ink);margin-top:6px;transition:border-color .15s,box-shadow .15s}
+  input[type=text],input[type=tel],input[type=email],input[type=password],input[type=number],input[type=date],input[type=time]{width:100%;padding:11px 12px;font-size:1rem;border:1px solid var(--field-line);border-radius:10px;background:var(--field);color:var(--ink);margin-top:6px;transition:border-color .15s,box-shadow .15s}
   input:focus{outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
-  button{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 16px;font-size:.95rem;font-weight:600;border-radius:10px;transition:background .15s,transform .05s}
-  button:hover{background:#f1f3f7}button:active{transform:translateY(1px)}
+  button{cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 16px;font-size:.95rem;font-weight:600;border-radius:10px;transition:background .15s,transform .05s}
+  button:hover{background:var(--hover)}button:active{transform:translateY(1px)}
   button.primary,button[type=submit].primary{background:var(--accent);border-color:var(--accent);color:#fff}
   button.primary:hover{background:var(--accent-d)}
   button.sm{padding:5px 10px;font-size:.82rem;border-radius:8px}
@@ -44,7 +61,7 @@
   .muted{color:var(--muted);font-size:.92rem}
   form.inline{display:inline;margin:0}
   .top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
-  .stat{display:inline-block;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 16px;margin:6px 8px 0 0}
+  .stat{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 16px;margin:6px 8px 0 0}
   .stat b{font-size:1.4rem;display:block;line-height:1.2}
   .center{text-align:center}
   .logo{display:block;margin:0 auto 10px;width:min(260px,70%);height:auto}
@@ -61,14 +78,23 @@
   .swatch.gone:hover{transform:none}
   button:disabled{opacity:.5;cursor:not-allowed}
   .tools{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:6px}
-  dialog{border:0;border-radius:16px;padding:22px;max-width:420px;width:90%;text-align:center;box-shadow:0 20px 60px rgba(20,30,50,.3)}
+  dialog{border:0;background:var(--card);color:var(--ink);border-radius:16px;padding:22px;max-width:420px;width:90%;text-align:center;box-shadow:0 20px 60px rgba(20,30,50,.3)}
   dialog::backdrop{background:rgba(20,30,50,.45)}
   dialog img{width:100%;height:auto;display:block;margin:10px 0}
-  a.btn{display:inline-block;text-decoration:none;border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 16px;font-size:.95rem;font-weight:600;border-radius:10px}
-  a.btn:hover{background:#f1f3f7}
+  a.btn{display:inline-block;text-decoration:none;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 16px;font-size:.95rem;font-weight:600;border-radius:10px}
+  a.btn:hover{background:var(--hover)}
   .hr{border:0;border-top:1px solid var(--line);margin:20px 0}
   @media(max-width:600px){html{-webkit-text-size-adjust:100%}body{overflow-x:hidden}th,td{padding:8px 5px;font-size:.95rem}.wrap.wide{padding:20px 10px}}
 </style>
 </head>
-<body>{% block body %}{% endblock %}</body>
+<body><button type="button" class="themeBtn" id="themeBtn" title="Switch dark / light mode" aria-label="Switch dark or light mode">&#127769;</button>
+{% block body %}{% endblock %}
+<script>
+(function () {
+  const b = document.getElementById('themeBtn'), r = document.documentElement;
+  const show = () => { b.textContent = r.dataset.theme === 'dark' ? '\u2600\ufe0f' : '\ud83c\udf19'; const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = r.dataset.theme === 'dark' ? '#11141b' : '#ffffff'; };
+  b.addEventListener('click', () => { r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('theme', r.dataset.theme); } catch (e) {} show(); });
+  show();
+})();
+</script></body>
 </html>

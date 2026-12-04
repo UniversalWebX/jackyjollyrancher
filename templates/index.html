@@ -48,7 +48,7 @@
   <form class="card" id="orderForm" method="post" action="/order" style="text-align:left">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <div style="margin-top:18px"><label>Candy</label></div>
-    <select name="candy" id="candy" style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid #d2d7e2;border-radius:10px;background:#fff;color:var(--ink);margin:8px 0 4px">
+    <select name="candy" id="candy" style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid var(--field-line);border-radius:10px;background:var(--field);color:var(--ink);margin:8px 0 4px">
       {% for name, cents in menu %}
       <option value="{{ name }}" data-cents="{{ cents or '' }}" {% if name in candy_out %}disabled{% endif %}>{{ name }}{% if cents %} - {{ '$%.2f' % (cents / 100) if cents >= 100 else cents ~ ' cents' }}{% endif %}{% if name in candy_out %} (out of stock){% endif %}</option>
       {% endfor %}
@@ -79,7 +79,7 @@
     <input id="qty" name="qty" type="number" min="1" max="{{ max_qty }}" step="1" inputmode="numeric" value="{{ qty or 1 }}" required style="max-width:110px">
     <p class="muted" style="margin:6px 0 0">Bigger orders cost a bit more per piece: {% for n, p in bulk_tiers|reverse %}{{ n }}+ pieces is +{{ p }}%{{ ", " if not loop.last else "" }}{% endfor %}. Max {{ max_qty }} pieces per order.</p>
     <button type="button" id="addCart" class="full" style="margin-top:14px">+ Add to cart</button>
-    <div id="cartBox" style="display:none;margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff">
+    <div id="cartBox" style="display:none;margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card)">
       <strong>Your cart</strong>
       <div id="cartLines"></div>
     </div>
@@ -90,7 +90,7 @@
     </div>
     <input type="hidden" name="cart" id="cartField" value="">
     <div style="margin-top:18px"><label for="pickup_at">Pickup date (optional)</label></div>
-    <input id="pickup_at" name="pickup_at" type="date" value="{{ pickup_at or '' }}" style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid #d2d7e2;border-radius:10px;background:#fff;color:var(--ink);margin-top:6px">
+    <input id="pickup_at" name="pickup_at" type="date" value="{{ pickup_at or '' }}" style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid var(--field-line);border-radius:10px;background:var(--field);color:var(--ink);margin-top:6px">
     <div style="margin-top:18px"><label for="pickup">Where to collect candy (lunch, a break, a class...)</label></div>
     <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
     <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>
@@ -102,7 +102,7 @@
   <details class="card" id="chat" style="text-align:left">
     <summary style="cursor:pointer;font-weight:700">Chat with Jacky <span id="chatBadge" class="pill new" style="display:none"></span></summary>
     <p class="muted" style="margin:8px 0">Only you, Jacky, and the people who help with the jolly rancher stuff can see this chat.</p>
-    <div id="chatLog" style="max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:8px;background:#fff"></div>
+    <div id="chatLog" style="max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--card)"></div>
     <div class="row" style="margin-top:8px;flex-wrap:nowrap">
       <input id="chatText" type="text" maxlength="500" placeholder="Type a message" autocomplete="off" style="flex:1;margin:0">
       <button type="button" class="primary" id="chatSend">Send</button>
@@ -183,7 +183,7 @@ applyTheme(savedColor);
       const b = document.createElement('div');
       b.textContent = m.body;
       b.style.cssText = 'max-width:85%;padding:6px 10px;border-radius:12px;white-space:pre-wrap;word-break:break-word;' +
-        (mine ? 'background:var(--accent);color:#fff' : 'background:#eef0f4');
+        (mine ? 'background:var(--accent);color:#fff' : 'background:var(--soft)');
       const t = document.createElement('span'); t.className = 'muted'; t.style.fontSize = '11px';
       t.textContent = (mine ? 'You' : 'Staff' + (m.staff ? ' (' + m.staff + ')' : '')) + ' · ' + new Date(m.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
       d.append(b, t); log.append(d);
