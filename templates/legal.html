@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · Jacky's Jolly Ranchers{% endblock %}
+{% block body %}
+<div class="wrap wide">
+<article class="legal">
+  <p><a href="/" style="color:var(--accent)">&lsaquo; Back to the shop</a></p>
+  {% if kind == 'terms' %}
+  <h1>Terms of Service</h1>
+  <p class="muted">Last updated December 4, 2026</p>
+  <p>Jacky's Jolly Ranchers ("the shop", "we") is a small candy shop run by students. By creating an account or placing an order you agree to these terms. If you don't agree, please don't use the site.</p>
+  <h2>1. Who can use the shop</h2>
+  <p>Accounts are limited to people on Jacky's class list. Use your real name and a phone number or email that belongs to you. Don't create accounts for other people or try to get around the sign-in checks. We may block anyone who misuses the shop.</p>
+  <h2>2. Orders and prices</h2>
+  <p>Prices are shown in Canadian dollars on the shop and in your cart. Jolly Ranchers cost 10&cent; for any colour and 25&cent; for a colour you choose. Other items and special requests have the price shown at checkout. Orders of more pieces cost a little more per piece, and the cart shows your exact total before you place the order. An order is a request until we hand you your candy; we may refuse or cancel an order, for example if an item is out of stock.</p>
+  <h2>3. Payment</h2>
+  <p><strong>We don't take card.</strong> You pay in person when you collect your order. Nothing is charged through this website, and you should never be asked for card details here.</p>
+  <h2>4. Pickup</h2>
+  <p>You choose where to collect (lunch, a break, or a class you share with Jacky) and, optionally, a date. Pickups happen at school and must follow school rules. If you don't collect your order, we may cancel it.</p>
+  <h2>5. Candy and allergies</h2>
+  <p>We resell store-bought candy in its original packaging. Ingredients and allergy warnings are on the packaging, and we can't promise any item is free of allergens or traces of them. If you have an allergy, check the label yourself or ask before ordering.</p>
+  <h2>6. Support chat and help bot</h2>
+  <p>Be respectful in the support chat. Don't send spam, threats, or anything illegal. The team can read and keep chat messages. The help bot (Randy) gives automatic answers to common questions; if it conflicts with a message from the team, the team is right.</p>
+  <h2>7. Our responsibility</h2>
+  <p>The shop is run by students as a hobby and is provided "as is". We try to keep the site working and prices correct, but we can't promise it will always be available or error-free. To the extent the law allows, we aren't responsible for losses from using the site beyond the price of the candy you ordered.</p>
+  <h2>8. Changes</h2>
+  <p>We may update these terms or the menu and prices at any time. Using the shop after a change means you accept it.</p>
+  <h2>9. Contact</h2>
+  <p>Questions? Use the Support chat on the shop, or ask Jacky in person.</p>
+  {% else %}
+  <h1>Privacy Policy</h1>
+  <p class="muted">Last updated December 4, 2026</p>
+  <p>This explains what information the shop keeps about you, why, and who can see it. We keep it to what we need to take and hand over your orders.</p>
+  <h2>What we collect</h2>
+  <ul>
+    <li><strong>Account details:</strong> your name and your phone number or email.</li>
+    <li><strong>Orders:</strong> what you ordered, how many, the colour, where and when you want to collect, the time you ordered, and whether it was paid and collected.</li>
+    <li><strong>Support chat:</strong> messages you send to the team and the replies.</li>
+    <li><strong>Notifications (optional):</strong> if you turn them on, your browser gives us a push address for this device. If you add an email for alerts, we keep that email.</li>
+    <li><strong>Technical data:</strong> a sign-in cookie that keeps you signed in, and your network address, which is used briefly to slow down abuse and repeated sign-in attempts. Your cart is kept in your own browser until you order. We don't use advertising or tracking cookies.</li>
+  </ul>
+  <p>The help bot runs in your browser and answers from the shop's own information. What you type to it isn't sent to us or to any outside service.</p>
+  <h2>How we use it</h2>
+  <p>To check you're on the class list, prepare and hand over your orders, work out sales and stock, reply to your messages, and send alerts you asked for. If text-message sign-in checks are switched on, your phone number is sent to our text-message provider (Twilio) to send you a code. If email alerts are switched on, your email goes to our email provider (Brevo) to send them.</p>
+  <h2>Who can see it</h2>
+  <p>Only the small staff team who run the shop (Jacky, Naveed, Darian and Mani) can see accounts, orders and chats, and the staff panel keeps a log of what staff do. We don't sell your information or share it for advertising.</p>
+  <h2>Where it is kept</h2>
+  <p>Data is stored in the shop's database on our hosting provider (Render). Backups are saved to a private repository on GitHub. These providers store data on servers that may be outside Canada.</p>
+  <h2>How long we keep it</h2>
+  <p>We keep accounts, orders and chats while the shop is running so we can track sales and help with problems. Fulfilled orders stop showing in the staff order list after an hour, but they stay in the sales records.</p>
+  <h2>Your choices</h2>
+  <p>You can sign out any time, turn notifications off in the Support chat or your browser, and ask us to correct or delete your account and messages by messaging the team. Some sales records may be kept without your name where we need them for our totals.</p>
+  <h2>Children and school use</h2>
+  <p>The shop is used by students. We only ask for the details above and we don't ask for more than we need. If you're under the age of consent where you live, make sure a parent or guardian is okay with you using the shop.</p>
+  <h2>Changes and contact</h2>
+  <p>We may update this policy and will change the date above when we do. Questions or requests? Use the Support chat or ask Jacky in person.</p>
+  {% endif %}
+  <p style="margin-top:28px"><a href="/terms" style="color:var(--accent)">Terms of Service</a> &middot; <a href="/privacy" style="color:var(--accent)">Privacy Policy</a></p>
+</article>
+</div>
+{% endblock %}
