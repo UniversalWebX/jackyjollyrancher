@@ -45,6 +45,21 @@
   </div>
 
   <div class="card">
+    <h2>Menu</h2>
+    <p class="muted" style="margin-top:0">Add or remove candies customers can pick from. Saved to the database and backed up. Adding a name that already exists changes its price. Jolly Rancher is built in (10 cents any color, 25 cents chosen color).</p>
+    <form method="post" action="/admin/menu/add" class="row">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <input type="text" name="name" placeholder="Item name, e.g. Twizzlers (2 sticks)" maxlength="40" required style="flex:2 1 200px">
+      <input type="text" name="price" placeholder="Price, e.g. 1.50" maxlength="10" required style="flex:1 1 90px">
+      <button class="primary">Add / update</button>
+    </form>
+    <table style="margin-top:14px">
+      <thead><tr><th>Item</th><th>Price</th><th></th></tr></thead>
+      <tbody id="menuRows"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
     <h2>Candy &amp; color stock</h2>
     <p class="muted" style="margin-top:0">Mark a candy or a Jolly Rancher color out of stock and customers see it greyed out and can't order it.</p>
     <strong>Candy</strong>
@@ -151,6 +166,9 @@ function render(d){
       ${btn(`/admin/order/${o.id}/delete`, {}, 'Delete', '')}</td></tr>`;
   }).join('');
   document.getElementById('rosterN') && (document.getElementById('rosterN').textContent = d.roster_n);
+  document.getElementById('menuRows').innerHTML = d.menu.map(m =>
+    `<tr><td><strong>${esc(m.name)}</strong></td><td>${m.cents == null ? 'by color' : (m.cents >= 100 ? '$' + (m.cents / 100).toFixed(2) : m.cents + ' cents')}</td>
+     <td style="text-align:right">${m.cents == null ? '' : btn('/admin/menu/remove', {name: m.name}, 'Remove', '')}</td></tr>`).join('');
   document.getElementById('candyStock').innerHTML = d.candy_stock.map(s =>
     `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.candy)}</strong>
      <span class="pill ${s.out ? 'new' : 'done'}">${s.out ? 'OUT OF STOCK' : 'in stock'}</span>
@@ -175,7 +193,7 @@ function render(d){
 async function refresh(){
   try { const r = await fetch('/admin/data', {credentials:'same-origin'}); if (r.ok) render(await r.json()); } catch(e){}
 }
-render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts, 'stock': stock, 'candy_stock': candy_stock, 'blocks': blocks, 'roster_n': roster_n, 'has_pdf': has_pdf}|tojson }});
+render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts, 'stock': stock, 'candy_stock': candy_stock, 'menu': menu, 'blocks': blocks, 'roster_n': roster_n, 'has_pdf': has_pdf}|tojson }});
 setInterval(refresh, 10000);
 
 // ---- chat ----
