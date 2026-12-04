@@ -3,53 +3,55 @@
 {% block themebtn %}{% endblock %}
 {% block body %}
 <style>
-  :root{--nav:#131921;--nav2:#232f3e;--yellow:#ffd814;--yellow-d:#f7ca00;--orange:#ffa41c;--orange-d:#fa8900;--link:#007185;--price:#b12704}
-  html[data-theme=dark]{--link:#4fc3d8;--price:#ff8a65}
-  html[data-theme=dark] body{background:#0f1215}
-  body{background:var(--bg)}
+  :root{--nav:#fffaf0;--nav2:#fffaf0;--yellow:#ff3d8b;--yellow-d:#e02475;--orange:#1f9d55;--orange-d:#168043;--link:#2358d6;--price:#d6246e;--navink:#241a4d;--stripe:repeating-linear-gradient(135deg,#2b7de9 0 14px,#fff 14px 28px,#e5262b 28px 42px,#fff 42px 56px,#2fb344 56px 70px,#fff 70px 84px,#8b4fd8 84px 98px,#fff 98px 112px)}
+  html[data-theme=dark]{--link:#8fb0ff;--price:#ff7eb3;--nav:#1a1533;--nav2:#1a1533;--navink:#fff}
+  html[data-theme=dark] body{background:#0f0d1c}
+  body{background:var(--bg);font-family:ui-rounded,'Nunito','Segoe UI Rounded',Inter,system-ui,sans-serif}
+  .hd{border-bottom:0}
+  .hd::after{content:'';display:block;height:7px;background:var(--stripe)}
   .top{padding-right:0}
-  .hd{background:var(--nav);color:#fff;position:sticky;top:0;z-index:30}
+  .hd{background:var(--nav);color:var(--navink);position:sticky;top:0;z-index:30;box-shadow:0 2px 10px rgba(36,26,77,.12)}
   .hd-in{max-width:1300px;margin:0 auto;display:flex;align-items:center;gap:12px;padding:8px 14px}
-  .hd a{color:#fff;text-decoration:none}
-  .brand{display:flex;align-items:center;gap:8px;font-weight:800;font-size:1.15rem;white-space:nowrap;padding:4px 6px;border:1px solid transparent;border-radius:4px}
-  .brand:hover,.hd-btn:hover{border-color:#fff}
-  .brand img{height:34px;width:auto}
+  .hd a{color:var(--navink);text-decoration:none}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:900;font-size:1.2rem;letter-spacing:-.01em;white-space:nowrap;padding:4px 6px;border-radius:12px}
+  .brand:hover,.hd-btn:hover{background:rgba(255,61,139,.1)}
+  .brand img{height:46px;width:auto}
   .search{flex:1;display:flex;min-width:0}
-  .search input{margin:0;border-radius:6px 0 0 6px;border:0;padding:10px 12px;color:#111;background:#fff;font-size:1rem}
-  .search button{border-radius:0 6px 6px 0;background:var(--orange);border:0;color:#111;padding:0 16px}
-  .search button:hover{background:var(--orange-d)}
-  .hd-btn{background:none;border:1px solid transparent;color:#fff;border-radius:4px;padding:4px 8px;text-align:left;font-size:.78rem;font-weight:400;line-height:1.25;white-space:nowrap;cursor:pointer}
-  .hd-btn:hover{background:none}
-  .hd-btn b{display:block;font-size:.9rem}
+  .search input{margin:0;border-radius:99px 0 0 99px;border:2px solid var(--yellow);border-right:0;padding:10px 16px;color:#111;background:#fff;font-size:1rem}
+  .search button{border-radius:0 99px 99px 0;background:var(--yellow);border:2px solid var(--yellow);color:#fff;padding:0 20px}
+  .search button:hover{background:var(--yellow-d)}
+  .hd-btn{background:none;border:1px solid transparent;color:var(--navink);border-radius:12px;padding:4px 8px;text-align:left;font-size:.78rem;font-weight:400;line-height:1.25;white-space:nowrap;cursor:pointer}
+    .hd-btn b{display:block;font-size:.9rem}
   .cartBtn{display:flex;align-items:center;gap:6px;font-weight:700}
-  .cartBtn .n{background:var(--orange);color:#111;border-radius:99px;min-width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:.9rem;padding:0 6px}
-  .sub{background:var(--nav2);color:#fff}
+  .cartBtn .n{background:var(--yellow);color:#fff;border-radius:99px;min-width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:.9rem;padding:0 6px}
+  .sub{background:var(--nav2);color:var(--navink)}
   .sub-in{max-width:1300px;margin:0 auto;display:flex;gap:2px;padding:0 10px;overflow-x:auto;scrollbar-width:none}
-  .sub a,.sub button{color:#fff;background:none;border:1px solid transparent;border-radius:4px;padding:8px 10px;font-size:.88rem;font-weight:500;text-decoration:none;white-space:nowrap;cursor:pointer}
-  .sub a:hover,.sub button:hover,.sub .on{border-color:#fff;background:none}
+  .sub a,.sub button{color:var(--navink);background:none;border:0;border-radius:99px;padding:7px 14px;margin:4px 2px 6px;font-size:.9rem;font-weight:700;text-decoration:none;white-space:nowrap;cursor:pointer}
+  .sub a:hover,.sub button:hover{background:rgba(255,61,139,.12)}.sub .on{background:var(--yellow);color:#fff}.sub .on:hover{background:var(--yellow-d)}
   .sub .sp{flex:1}
   .page{max-width:1300px;margin:0 auto;padding:14px}
-  .hero{border-radius:10px;overflow:hidden;background:linear-gradient(120deg,#1d6fd6 0%,#5b3bd0 45%,#e5484d 100%);color:#fff;padding:28px 26px;display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:14px;position:relative}
+  .hero{border-radius:22px;overflow:hidden;background:radial-gradient(circle at 85% 30%,#ff7ab5 0,transparent 45%),linear-gradient(120deg,#1d6fd6 0%,#5b3bd0 55%,#c2268f 100%);color:#fff;padding:28px 26px;display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:14px;position:relative}
   .hero h1{font-size:clamp(1.4rem,4vw,2.3rem);margin:0 0 6px;color:#fff}
   .hero p{margin:0 0 14px;max-width:34rem;font-size:1.02rem;opacity:.95}
   .hero .art{width:min(260px,34vw);flex:none;filter:drop-shadow(0 8px 14px rgba(0,0,0,.3))}
-  .hero .go{background:var(--yellow);border:1px solid var(--yellow-d);color:#111;border-radius:99px;padding:10px 22px}
-  .hero .go:hover{background:var(--yellow-d)}
+  .hero .go{background:#ffe14d;border:0;color:#241a4d;font-weight:800;border-radius:99px;padding:10px 22px}
+  .hero .go:hover{background:#ffd21f}
+  .hero .tag{display:inline-block;background:#ffe14d;color:#241a4d;font-weight:800;font-size:.8rem;padding:3px 12px;border-radius:99px;margin-bottom:10px;transform:rotate(-2deg)}
   .perks{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:16px}
-  .perk{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-size:.9rem}
+  .perk{background:var(--card);border:2px dashed var(--field-line);border-radius:16px;padding:12px 14px;font-size:.9rem}
   .perk b{display:block;font-size:.98rem}
   .msg.big{margin:0 0 14px}
   h2.sec{font-size:1.3rem;margin:6px 0 10px}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
-  .prod{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:6px;position:relative}
-  .prod:hover{box-shadow:0 4px 16px rgba(0,0,0,.12)}
-  .prod .img{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;background:var(--soft);border-radius:6px;padding:10px}
-  .prod .img svg{width:100%;height:100%}
-  .prod .t{font-size:.98rem;line-height:1.25;font-weight:500;margin:2px 0 0}
+  .prod{background:var(--card);border:1px solid var(--line);border-radius:18px;transition:transform .15s,box-shadow .15s;padding:12px;display:flex;flex-direction:column;gap:6px;position:relative}
+  .prod:hover{box-shadow:0 8px 22px rgba(36,26,77,.18);transform:translateY(-3px) rotate(-.4deg)}
+  .prod .img{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;background:var(--tint,var(--soft));border-radius:14px;padding:10px;overflow:hidden}
+  .prod .img svg,.prod .img img{width:100%;height:100%}.prod .img img{object-fit:cover;border-radius:8px;margin:-10px;width:calc(100% + 20px);height:calc(100% + 20px);max-width:none}
+  .prod .t{font-size:1rem;line-height:1.25;font-weight:800;margin:2px 0 0}
   .prod .price{font-size:1.4rem;font-weight:500;color:var(--ink);line-height:1.1}
   .prod .price small{font-size:.8rem;color:var(--muted);font-weight:400}
   .prod .stock{font-size:.85rem;color:#067d62}.prod .stock.out{color:var(--price)}
-  .badge{position:absolute;left:0;top:12px;background:#cc0c39;color:#fff;font-size:.72rem;font-weight:700;padding:3px 8px;border-radius:0 4px 4px 0}
+  .badge{position:absolute;left:-6px;top:16px;background:#ffe14d;color:#241a4d;font-size:.74rem;font-weight:900;padding:4px 10px;border-radius:99px;transform:rotate(-6deg);box-shadow:0 2px 6px rgba(0,0,0,.2);z-index:2}
   .prod .sw{display:flex;gap:6px;flex-wrap:wrap}
   .prod .sw button{width:24px;height:24px;border-radius:50%;padding:0;border:2px solid var(--card);box-shadow:0 0 0 1px var(--field-line)}
   .prod .sw button.selected{box-shadow:0 0 0 2px var(--ink)}
@@ -57,17 +59,17 @@
   .prod .sw .any{background:conic-gradient(#3b82f6,#ef4444,#22c55e,#a855f7,#f97316,#ec4899,#3b82f6)}
   .qrow{display:flex;gap:6px;align-items:center;margin-top:auto}
   select.q{padding:7px 6px;border:1px solid var(--field-line);border-radius:8px;background:var(--field);color:var(--ink);font-size:.9rem}
-  .abtn{flex:1;background:var(--yellow);border:1px solid var(--yellow-d);color:#111;border-radius:99px;padding:8px 10px;font-size:.9rem;font-weight:500}
+  .abtn{flex:1;background:var(--yellow);border:0;color:#fff;border-radius:99px;padding:9px 12px;font-size:.92rem;font-weight:800}
   .abtn:hover{background:var(--yellow-d)}
   .abtn:disabled{background:var(--soft);border-color:var(--line);color:var(--muted)}
   .prod input.cust{margin:0;padding:8px 10px;font-size:.92rem}
   /* cart / checkout */
   .cartwrap{display:grid;grid-template-columns:1fr 340px;gap:14px;align-items:start}
-  .box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px}
-  .box h1{font-size:1.7rem;font-weight:500;margin:0 0 6px}
+  .box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 18px}
+  .box h1{font-size:1.7rem;font-weight:900;margin:0 0 6px}
   .line{display:grid;grid-template-columns:96px 1fr auto;gap:14px;padding:14px 0;border-top:1px solid var(--line)}
-  .line .im{width:96px;height:96px;background:var(--soft);border-radius:6px;padding:6px}
-  .line .im svg{width:100%;height:100%}
+  .line .im{width:96px;height:96px;background:var(--soft);border-radius:12px;padding:6px;overflow:hidden}
+  .line .im svg,.line .im img{width:100%;height:100%;object-fit:cover;border-radius:8px}
   .line .nm{font-size:1.05rem;font-weight:500}
   .line .acts{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
   .line .acts a{color:var(--link);cursor:pointer;font-size:.88rem}
@@ -76,7 +78,7 @@
   .sum .tot{font-size:1.25rem;font-weight:500;margin:6px 0 10px}
   .sum .tot b{font-weight:700;color:var(--price)}
   .sum .r{display:flex;justify-content:space-between;font-size:.92rem;color:var(--muted);margin:2px 0}
-  .buy{width:100%;background:var(--orange);border:1px solid var(--orange-d);color:#111;border-radius:99px;padding:11px;font-size:1rem;font-weight:500;margin-top:12px}
+  .buy{width:100%;background:var(--orange);border:0;color:#fff;border-radius:99px;padding:12px;font-size:1.02rem;font-weight:800;margin-top:12px}
   .buy:hover{background:var(--orange-d)}
   .sum label{display:block;margin-top:12px;font-size:.88rem}
   .sum input{margin-top:4px}
@@ -85,7 +87,7 @@
   .crumb{font-size:.88rem;margin:0 0 10px}.crumb a{color:var(--link);cursor:pointer}
   .view{display:none}.view.on{display:block}
   .auth{max-width:420px;margin:20px auto}
-  footer.ft{background:var(--nav2);color:#ccc;text-align:center;padding:18px;font-size:.88rem;margin-top:30px}
+  footer.ft{background:#241a4d;color:#d9d3f5;border-top:7px solid transparent;border-image:var(--stripe) 1;text-align:center;padding:18px;font-size:.88rem;margin-top:30px}
   footer.ft .tools{margin:10px 0 0}
   footer.ft button{background:none;border:1px solid #6b7a8c;color:#fff;font-size:.82rem}
   footer.ft button:hover{background:#37475a}
@@ -108,20 +110,20 @@
 </header>
 
 <main class="page">
-  {% if success %}<div class="msg ok big" id="okBanner"><strong>Order placed, thanks {{ success }}!</strong> Your {{ candy }} order is in.{% if price %} Pay {{ price_text }} when you collect ({{ price_why }}). (we need to make money sorry){% endif %}</div>{% endif %}
+  {% if success %}<div class="msg ok big" id="okBanner"><strong>Order placed, thanks {{ success }}!</strong> Your {{ candy }} order is in.{% if price %} Pay {{ price_text }} when you collect (no card) ({{ price_why }}). (we need to make money sorry){% endif %}</div>{% endif %}
   {% set popup = error or signin_error %}
   {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
   <!-- HOME -->
   <section class="view" id="v-home">
     <div class="hero">
-      <div><h1>Fresh Jolly Ranchers, delivered to you at school</h1><p>Any color for just 10&cent;. Pick your favourite colour for 25&cent;. Add to your cart, check out, and collect from Jacky at lunch or a break.</p><button type="button" class="go" data-cat="all">Shop all candy</button></div>
+      <div><span class="tag">Jacky's candy shop</span><h1>Fresh Jolly Ranchers, delivered to you at school</h1><p>Any color for just 10&cent;. Pick your favourite colour for 25&cent;. Add to your cart, check out, and collect from Jacky at lunch or a break.</p><button type="button" class="go" data-cat="all">Shop all candy</button></div>
       <div class="art" id="heroArt"></div>
     </div>
     <div class="perks">
       <div class="perk"><b>10&cent; any colour</b>Choose a colour for 25&cent;</div>
       <div class="perk"><b>Buy more, pick up easily</b>Up to {{ max_qty }} pieces per order</div>
-      <div class="perk"><b>Pay when you collect</b>No card needed</div>
+      <div class="perk"><b>We don't take card</b>Pay Jacky when you collect</div>
       <div class="perk"><b>Message Jacky</b>Chat and get alerts when he replies</div>
     </div>
     <h2 class="sec" id="gridTitle">All candy</h2>
@@ -153,7 +155,7 @@
           <p class="muted" style="margin:6px 0 0">Lunch, breaks between classes, or classes you're in with Jacky.</p>
           {% if has_pdf %}<button type="button" class="sm" id="schedBtn" style="margin-top:8px">View Jacky's schedule</button>{% endif %}
           <button type="submit" class="buy" id="submitBtn">Place your order</button>
-          <p class="muted" style="margin:8px 0 0;font-size:.82rem">Ordering as <strong>{{ account.name }}</strong>. You pay when you collect.</p>
+          <div class="msg" style="margin:10px 0 0;padding:8px 10px;background:var(--soft);font-size:.86rem"><strong>We don't take card.</strong> You pay Jacky when you collect your candy.</div><p class="muted" style="margin:8px 0 0;font-size:.82rem">Ordering as <strong>{{ account.name }}</strong>.</p>
         </form>
         {% else %}
         <p class="muted" style="margin:4px 0 0">Sign in to check out.</p>
@@ -221,7 +223,7 @@
   </section>
 </main>
 
-<footer class="ft">Jacky's Jolly Ranchers &middot; collect at school, pay when you pick up
+<footer class="ft">Jacky's Jolly Ranchers &middot; collect at school &middot; we don't take card, pay when you pick up
   <div class="tools"><button type="button" id="qrBtn">QR code</button> <button type="button" id="copyBtn">Copy link</button></div>
 </footer>
 
@@ -252,7 +254,7 @@
 {% endif %}
 
 <script>
-const MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }};
+const PHOTOS = {{ photos|tojson }}, MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }};
 const TIERS = {{ bulk_tiers|tojson }}, MAXQ = {{ max_qty }}, DEFAULT_CANDY = 'Jolly Rancher';
 const HEX = {Blue:'#2b7de9', Red:'#e5262b', Green:'#2fb344', Purple:'#8b4fd8', Pink:'#f472b6'};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -268,6 +270,8 @@ function wrapped(c, x = 0, y = 0, s = 1, rot = 0) {
   <rect x="48" y="66" width="104" height="68" rx="30" fill="${c}"/><rect x="48" y="66" width="104" height="68" rx="30" fill="url(#gl)"/>
   <ellipse cx="82" cy="84" rx="22" ry="8" fill="#fff" opacity=".4"/><path d="M60 100h80" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-dasharray="3 7"/></g>`;
 }
+const TINT = {jr: '#e8f1ff', gummy: '#fff0f3', rocket: '#fff3e0', choc: '#f3e6df', toonie: '#fdf6dc', gum: '#e3f7ee', sour: '#fff1e6', peach: '#fff0e0', star: '#f1e9ff'};
+function pic(name, kind, color) { return name in PHOTOS ? '<img src="/photo?n=' + encodeURIComponent(name) + '&v=' + PHOTOS[name] + '" alt="" loading="lazy">' : art(kind, color); }
 function art(kind, color) {
   const defs = '<defs><linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".25"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient></defs>';
   let b = '';
@@ -337,7 +341,7 @@ function drawCart() {
   const base = cart.reduce((s, l) => s + baseOf(l) * l.qty, 0), total = cart.reduce((s, l) => s + Math.round(baseOf(l) * (100 + pct) / 100) * l.qty, 0);
   const lines = document.getElementById('cartLines'), empty = document.getElementById('cartEmpty');
   empty.style.display = cart.length ? 'none' : ''; document.querySelector('#v-cart h1').style.display = cart.length ? '' : 'none';
-  lines.innerHTML = cart.map((l, i) => `<div class="line"><div class="im">${art(kindOf(l.other ? 'x' : l.candy), l.color)}</div>
+  lines.innerHTML = cart.map((l, i) => `<div class="line"><div class="im">${l.other ? art('star') : pic(l.candy, kindOf(l.candy), l.color)}</div>
     <div><div class="nm">${esc(labelOf(l))}</div><div class="muted">${money(baseOf(l))} each${pct ? ' + ' + pct + '% bulk' : ''}</div>
     <div class="acts"><select class="q" data-i="${i}" aria-label="Quantity">${Array.from({length: MAXQ}, (_, k) => `<option${k + 1 === l.qty ? ' selected' : ''}>${k + 1}</option>`).join('')}</select><a data-rm="${i}">Delete</a></div></div>
     <div class="pr">${usd(Math.round(baseOf(l) * (100 + pct) / 100) * l.qty)}</div></div>`).join('');
@@ -370,7 +374,7 @@ function drawGrid() {
     n++;
     const out = OUT_ITEMS.includes(name), jr = name === DEFAULT_CANDY, allOut = jr && COLORS.filter(c => c !== 'Any').every(c => OUT_COLORS.includes(c));
     const gone = out || allOut;
-    html += `<div class="prod" data-name="${esc(name)}">${jr ? '<span class="badge">Best seller</span>' : ''}<div class="img" data-img>${art(kindOf(name), jr ? state.color : '')}</div>
+    html += `<div class="prod" data-name="${esc(name)}">${jr ? '<span class="badge">Best seller</span>' : ''}<div class="img" data-img style="--tint:${TINT[kindOf(name)] || ''}">${pic(name, kindOf(name), jr ? state.color : '')}</div>
       <div class="t">${esc(name)}</div>
       <div class="price">${jr ? '10&cent;<small> any colour &middot; 25&cent; chosen colour</small>' : money(cents || 0)}</div>
       ${jr ? '<div class="sw">' + colorSw(state.color) + '</div>' : ''}
@@ -383,7 +387,7 @@ function drawGrid() {
 }
 document.getElementById('grid').addEventListener('click', e => {
   const sw = e.target.closest('[data-color]');
-  if (sw && !sw.disabled) { state.color = sw.dataset.color; try { localStorage.setItem('jrColor', state.color); } catch (x) {} const card = sw.closest('.prod'); card.querySelectorAll('[data-color]').forEach(b => b.classList.toggle('selected', b === sw)); card.querySelector('[data-img]').innerHTML = art('jr', state.color); return; }
+  if (sw && !sw.disabled) { state.color = sw.dataset.color; try { localStorage.setItem('jrColor', state.color); } catch (x) {} const card = sw.closest('.prod'); card.querySelectorAll('[data-color]').forEach(b => b.classList.toggle('selected', b === sw)); card.querySelector('[data-img]').innerHTML = pic(DEFAULT_CANDY, 'jr', state.color); return; }
   const add = e.target.closest('[data-add]'); if (!add || add.disabled) return;
   const card = add.closest('.prod'), qty = +card.querySelector('select.q').value;
   let line;

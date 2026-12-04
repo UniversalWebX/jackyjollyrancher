@@ -94,7 +94,6 @@ class DB:
             self.conn = psycopg.connect(DATABASE_URL, autocommit=False)
         else:
             self.conn = sqlite3.connect(SQLITE_PATH)
-        self.conn.row_factory = None
 
     def q(self, sql, params=()):
         if USE_PG:
@@ -630,6 +629,15 @@ def save_menu(db, items):
     put_setting(db, "menu", json.dumps([[n, c] for n, c in items if n != DEFAULT_CANDY]))
 
 
+def get_photos(db):
+    """{item name: base64 JPEG} - photos the staff uploaded for menu items."""
+    try:
+        d = json.loads(get_setting(db, "photos") or "{}")
+        return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+    except (ValueError, TypeError):
+        return {}
+
+
 def candies_out(db):
     out = get_setting(db, "out_of_candy").split("|")
     return [n for n, _ in get_menu(db) if n in out]
@@ -772,14 +780,14 @@ def log_event(staff, action, detail=""):
 LOG_LABELS = {
     "/admin/restock": "Restock schedule", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
     "/admin/order/": "Order changed", "/admin/stock": "Stock changed", "/admin/menu/add": "Menu item added/updated",
-    "/admin/menu/remove": "Menu item removed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
+    "/admin/menu/remove": "Menu item removed", "/admin/photo": "Item photo changed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
     "/admin/block": "Blocked someone", "/admin/unblock": "Unblocked someone", "/admin/account/add": "Account added",
     "/admin/account/delete": "Account removed", "/admin/limit": "Limit changed", "/admin/default": "Default limit changed",
     "/admin/sales/update": "Sales row edited", "/admin/sales/add": "Sales row added", "/admin/sales/delete": "Sales row deleted",
     "/admin/sales/grid": "Weekly sales cell edited", "/admin/backup/save": "Saved backup now", "/admin/logout": "Logged out",
     "/admin/chat/send": "Replied to a student", "/admin/team/send": "Staff chat message",
 }
-LOG_SKIP_FIELDS = {"csrf", "password", "body", "roster", "pdf", "ids"}
+LOG_SKIP_FIELDS = {"csrf", "password", "body", "roster", "pdf", "ids", "data"}
 
 
 @app.after_request
@@ -837,7 +845,11 @@ def inject_common():
             menu = get_menu(db)
     else:
         out, has_pdf, cout, menu = [], False, [], MENU
-    return {"bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
+    photos = {}
+    if request.endpoint in ("index", "order", "signin", "verify"):
+        with DB() as db:
+            photos = {k: len(v) for k, v in get_photos(db).items()}
+    return {"photos": photos, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "pending_phone": fmt_phone(pend["phone"]) if pend else None,
             "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
@@ -1449,6 +1461,7 @@ def load_admin_data():
         dl = default_limit(db)
         out, blocks, cout = out_of_stock(db), blocklist(db), candies_out(db)
         menu = get_menu(db)
+        photos = get_photos(db)
         roster_n, has_pdf = len(roster_list(db)), bool(get_setting(db, "schedule_pdf"))
         blocked_accts = {r[0] for r in accts if is_blocked(db, r[0], r[1])}
         today_count = db.q("SELECT COALESCE(SUM(qty), 0) FROM orders WHERE day=?", (day,)).fetchone()[0]
@@ -1457,7 +1470,7 @@ def load_admin_data():
         "backup": backup_text(), "roster_n": roster_n, "has_pdf": has_pdf,
         "stock": [dict(color=c, out=c in out) for c in COLORS if c != "Any"],
         "candy_stock": [dict(candy=n, out=n in cout) for n, _ in menu],
-        "menu": [dict(name=n, cents=c) for n, c in menu],
+        "menu": [dict(name=n, cents=c, photo=n in photos) for n, c in menu],
         "blocks": [dict(i=i, type=b["t"], label=b["label"]) for i, b in enumerate(blocks)],
         "verify": ("Phone check: texted codes ON (%d of %d texts used today)" % (
                        _sms_budget["n"] if _sms_budget["day"] == day else 0, SMS_DAILY_CAP)) if VERIFY_ON
@@ -1910,6 +1923,60 @@ def _price_cents(text):
     except ValueError:
         return None
     return v if 1 <= v <= 5000 else None
+
+
+@app.errorhandler(Exception)
+def _unhandled(e):
+    """Log the real error; on staff pages also say what it was, so it can be reported and fixed."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    app.logger.exception("Unhandled error on %s", request.path)
+    if request.path.startswith("/admin"):
+        return Response("Something went wrong on the server.\n\n%s: %s\n\nSend this message to whoever runs the site." % (type(e).__name__, str(e)[:300]),
+                        status=500, mimetype="text/plain")
+    return Response("Internal Server Error", status=500, mimetype="text/plain")
+
+
+@app.get("/photo")
+def item_photo():
+    """Public: the staff-uploaded picture for a menu item."""
+    with DB() as db:
+        data = get_photos(db).get(request.args.get("n", ""))
+    if not data:
+        abort(404)
+    resp = Response(base64.b64decode(data), mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@app.post("/admin/photo")
+@admin_required
+def admin_photo():
+    name, data = request.form.get("name", ""), request.form.get("data", "")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raw = b""
+    if len(raw) > 150_000 or raw[:3] != b"\xff\xd8\xff":
+        return jsonify(error="That picture didn't work. Try a different photo."), 400
+    with _write_lock, DB() as db:
+        if name not in dict(get_menu(db)):
+            return jsonify(error="Unknown menu item."), 400
+        photos = get_photos(db)
+        photos[name] = data
+        put_setting(db, "photos", json.dumps(photos))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/photo/delete")
+@admin_required
+def admin_photo_delete():
+    with _write_lock, DB() as db:
+        photos = get_photos(db)
+        photos.pop(request.form.get("name", ""), None)
+        put_setting(db, "photos", json.dumps(photos))
+    return jsonify(ok=True)
 
 
 @app.post("/admin/menu/add")
