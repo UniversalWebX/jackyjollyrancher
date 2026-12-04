@@ -1731,13 +1731,12 @@ def _grid_overrides(db):
 
 
 def _seed_sales(db):
-    """One-time: put the owner's existing spreadsheet numbers in (Thu Dec 3 $3.80, Fri Dec 4 $1.50)."""
-    if get_setting(db, "sales_seeded", ""):
+    """The old imported 'Earlier sales' rows (from the first spreadsheet) were removed on request.
+    One-time clean-up of any that are still in the database; nothing is imported any more."""
+    if get_setting(db, "earlier_removed", ""):
         return
-    for day, cents in (("2026-12-03", 380), ("2026-12-04", 150)):
-        db.q("INSERT INTO sales (order_id, day, name, item, cents, paid, note) VALUES (0,?,?,?,?,1,?)",
-             (day, "Earlier sales", "From first spreadsheet", cents, "imported"))
-    put_setting(db, "sales_seeded", "1")
+    db.q("DELETE FROM sales WHERE order_id=0 AND name='Earlier sales' AND note='imported'")
+    put_setting(db, "earlier_removed", "1")
     if not get_setting(db, "sales_grid", ""):
         put_setting(db, "sales_grid", json.dumps(GRID_SEED))
 
