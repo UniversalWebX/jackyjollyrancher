@@ -1925,6 +1925,19 @@ def _price_cents(text):
     return v if 1 <= v <= 5000 else None
 
 
+@app.errorhandler(Exception)
+def _unhandled(e):
+    """Log the real error; on staff pages also say what it was, so it can be reported and fixed."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    app.logger.exception("Unhandled error on %s", request.path)
+    if request.path.startswith("/admin"):
+        return Response("Something went wrong on the server.\n\n%s: %s\n\nSend this message to whoever runs the site." % (type(e).__name__, str(e)[:300]),
+                        status=500, mimetype="text/plain")
+    return Response("Internal Server Error", status=500, mimetype="text/plain")
+
+
 @app.get("/photo")
 def item_photo():
     """Public: the staff-uploaded picture for a menu item."""
