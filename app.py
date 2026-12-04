@@ -257,7 +257,7 @@ GH_BRANCH = os.environ.get("GITHUB_BRANCH", "jolly-data")
 GH_PATH = os.environ.get("GITHUB_DATA_PATH", "jolly-data.json")
 GH_API = os.environ.get("GITHUB_API", "https://api.github.com")
 GH_ON = bool(GH_TOKEN and GH_REPO)
-GH_POLL = max(10, int(os.environ.get("GITHUB_POLL_SECONDS", "30")))
+GH_POLL = max(5, int(os.environ.get("GITHUB_POLL_SECONDS", "5")))        # how often to check GitHub for changes
 
 backup_state = {"enabled": GH_ON, "ready": False, "last_ok": None, "last_loaded": None, "error": None, "load_error": None}
 _dirty = threading.Event()
@@ -483,14 +483,14 @@ def push_now():
 def _backup_worker():
     while True:
         _dirty.wait()
-        time.sleep(3)            # batch rapid changes into one commit
+        time.sleep(2)            # batch rapid changes into one commit (saves land within ~5 seconds)
         try:
             with _push_lock:
                 _dirty.clear()
                 push_now()
         except Exception as e:
             backup_state["error"] = str(e)
-            time.sleep(30)
+            time.sleep(5)
             _dirty.set()          # try again
 
 
@@ -1243,7 +1243,7 @@ def order():
     if not acct:
         return render_template("index.html", signin_error="Please create an account or sign in first."), 401
     pickup = norm(request.form.get("pickup", ""))
-    pickup_at = request.form.get("pickup_at", "").strip()
+    pickup_at = request.form.get("pickup_at", "").strip()[:10]
     # lines: either a cart (JSON list from the page) or the single item in the form
     raw_lines = None
     if request.form.get("cart"):
@@ -1288,15 +1288,15 @@ def order():
         return render_template("index.html", error="Where to collect is too long (max 80 characters).", **ctx), 400
     if pickup_at:
         try:
-            when = datetime.strptime(pickup_at, "%Y-%m-%dT%H:%M").replace(tzinfo=TZ)
+            when = datetime.strptime(pickup_at, "%Y-%m-%d").date()
         except ValueError:
-            return render_template("index.html", error="That pickup date and time doesn't look right. Please pick it again.", **ctx), 400
-        now_ = datetime.now(TZ)
-        if when < now_ - timedelta(minutes=10):
-            return render_template("index.html", error="That pickup time has already passed. Pick a time from now on.", **ctx), 400
+            return render_template("index.html", error="That pickup date doesn't look right. Please pick it again.", **ctx), 400
+        now_ = datetime.now(TZ).date()
+        if when < now_:
+            return render_template("index.html", error="That pickup date has already passed. Pick today or a later day.", **ctx), 400
         if when > now_ + timedelta(days=60):
             return render_template("index.html", error="Pick a pickup date within the next 60 days.", **ctx), 400
-        pickup = f"{when.strftime('%a %b')} {when.day} at {when.strftime('%I:%M %p').lstrip('0')} - {pickup}"
+        pickup = f"{when.strftime('%a %b')} {when.day} - {pickup}"
     if rate_limited("order", 15, 60):
         return render_template("index.html", error="Slow down a little and try again in a minute.", **ctx), 429
 

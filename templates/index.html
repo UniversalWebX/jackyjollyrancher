@@ -89,8 +89,8 @@
       <div id="calcTotal" style="font-size:1.6rem;font-weight:800;margin-top:2px">$0.00</div>
     </div>
     <input type="hidden" name="cart" id="cartField" value="">
-    <div style="margin-top:18px"><label for="pickup_at">Pickup date &amp; time (optional)</label></div>
-    <input id="pickup_at" name="pickup_at" type="datetime-local" step="300" value="{{ pickup_at or '' }}" style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid #d2d7e2;border-radius:10px;background:#fff;color:var(--ink);margin-top:6px">
+    <div style="margin-top:18px"><label for="pickup_at">Pickup date (optional)</label></div>
+    <input id="pickup_at" name="pickup_at" type="date" value="{{ pickup_at or '' }}" style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid #d2d7e2;border-radius:10px;background:#fff;color:var(--ink);margin-top:6px">
     <div style="margin-top:18px"><label for="pickup">Where to collect candy (lunch, a break, a class...)</label></div>
     <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
     <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>
@@ -360,11 +360,11 @@ if (candyInput) {
 })();
 
 
-// pickup picker: can't pick a time in the past
+// pickup picker: can't pick a day in the past
 (function () {
   const p = document.getElementById('pickup_at'); if (!p) return;
-  const d = new Date(); d.setSeconds(0, 0); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  p.min = d.toISOString().slice(0, 16);
+  const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  p.min = d.toISOString().slice(0, 10);
 })();
 
 // Enter inside a text box must not submit; only the button does.
