@@ -77,7 +77,6 @@
     <p class="muted" style="margin:6px 0 0">Leave the box empty to order the candy selected above. <strong>Custom candy costs $3.00.</strong></p>
     <div style="margin-top:18px"><label for="qty">How many do you want?</label></div>
     <input id="qty" name="qty" type="number" min="1" max="99" step="1" inputmode="numeric" value="{{ qty or 1 }}" required style="max-width:110px">
-    <p class="muted" style="margin:6px 0 0">Your daily limit still applies, so you may only be able to order a few.</p>
     <div style="margin-top:18px"><label for="pickup">When and Where to collect candy</label></div>
     <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
     <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>

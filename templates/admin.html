@@ -52,7 +52,7 @@
   <section data-tab="orders">
   <div class="card">
     <h2>All orders</h2>
-    <p class="muted" style="margin-top:0">Orders you mark fulfilled disappear from this list an hour later. They still count toward that person's daily limit.</p>
+    <p class="muted" style="margin-top:0">Orders you mark fulfilled disappear from this list an hour later.</p>
     <p class="muted" id="count">{{ today_count }} today ({{ day }}) · refreshes every 10 seconds</p>
     <table>
       <thead><tr><th>Name</th><th>Candy</th><th>Collect</th><th>Placed</th><th>Status</th><th></th></tr></thead>
@@ -185,28 +185,6 @@
   </div>
 
   <div class="card">
-    <h2>Who can order more?</h2>
-    <p class="muted">Default limit for everyone is <strong id="deflim">{{ default_limit }}</strong> per day. Enter a name (they must have an account), a phone number or an email to give that person a different daily limit.</p>
-    <form method="post" action="/admin/limit" class="row">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <input type="text" name="name" placeholder="Name or phone number" maxlength="40" required>
-      <input type="number" name="limit" min="0" max="100" value="3" style="max-width:110px;flex:none" required>
-      <button class="primary">Set limit per day</button>
-    </form>
-    <table style="margin-top:14px">
-      <thead><tr><th>Name</th><th>Daily limit</th><th>Used today</th><th></th></tr></thead>
-      <tbody id="allow"></tbody>
-    </table>
-    <hr class="hr">
-    <form method="post" action="/admin/default" class="row">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <span><strong>Default limit for everyone else:</strong></span>
-      <input type="number" name="limit" min="0" max="100" value="{{ default_limit }}" style="max-width:110px;flex:none">
-      <button>Save default</button>
-    </form>
-  </div>
-
-  <div class="card">
     <h2>Accounts</h2>
     <p class="muted">People who signed up. Removing an account lets them sign up again; their past orders stay.</p>
     <table>
@@ -236,7 +214,6 @@ function render(d){
   document.getElementById('count').textContent = `${d.today_count} today (${d.day}) · refreshes every 10 seconds`;
   document.getElementById('backup').textContent = d.backup;
   document.getElementById('verify').textContent = d.verify;
-  document.getElementById('deflim').textContent = d.default_limit;
   const nNew = d.orders.filter(o => o.status !== 'done').length, tO = document.getElementById('tOrders');
   tO.textContent = nNew; tO.style.display = nNew ? '' : 'none';
   document.getElementById('empty').style.display = d.orders.length ? 'none' : 'block';
@@ -263,10 +240,6 @@ function render(d){
   document.getElementById('blocks').innerHTML = d.blocks.length ? d.blocks.map(b =>
     `<tr><td><strong>${esc(b.label)}</strong></td><td>${esc(b.type)}</td><td style="text-align:right">${btn('/admin/unblock', {i: b.i}, 'Unblock', '')}</td></tr>`
   ).join('') : '<tr><td colspan="3" class="muted">Nobody is blocked.</td></tr>';
-  document.getElementById('allow').innerHTML = d.allowances.length ? d.allowances.map(a =>
-    `<tr><td><strong>${esc(a.name)}</strong>${a.phone ? '<br><span class="muted">' + esc(a.phone) + '</span>' : ''}</td><td>${a.limit}</td><td>${a.used}</td>
-     <td style="text-align:right">${btn('/admin/limit/delete', {key: a.key}, 'Remove', '')}</td></tr>`
-  ).join('') : '<tr><td colspan="4" class="muted">No overrides yet.</td></tr>';
   document.getElementById('accts').innerHTML = d.accounts.length ? d.accounts.map(a =>
     `<tr><td><strong>${esc(a.name)}</strong></td><td>${esc(a.phone_fmt)}</td><td>${a.today}</td>
      <td style="text-align:right">${a.blocked ? '<span class="pill new">blocked</span> ' : btn('/admin/block', {who: [a.phone]}, 'Block', '').replace('</form>', '<input type="hidden" name="who" value="' + esc(a.name) + '"></form>')}

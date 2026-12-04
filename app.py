@@ -1138,17 +1138,6 @@ def order():
             return render_template("index.html", error=f"Sorry, {color} Jolly Ranchers are out of stock. Pick another color.", **ctx), 409
         if color == "Any" and all(c in out for c in COLORS if c != "Any"):
             return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
-        used = db.q("SELECT COUNT(*) FROM orders WHERE phone=? AND day=?", (phone, day)).fetchone()[0]
-        limit = limit_for(db, phone)
-        if used >= limit:
-            return render_template(
-                "index.html", error=f"Sorry {name}, you've already ordered your Jolly Rancher for today. Come back tomorrow!",
-                **ctx), 429
-        if used + qty > limit:
-            left = limit - used
-            return render_template(
-                "index.html", error=f"Sorry {name}, you can only order {left} more today (daily limit is {limit}). Lower the quantity to {left} or less.",
-                **ctx), 429
         cents = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
         # one order row (and one sales row) per piece, so the daily limit and the sales totals count every piece
         for _ in range(qty):
