@@ -3,7 +3,7 @@
 <div class="wrap center">
   <img class="logo" src="/static/logo.png" alt="Jacky's Jolly Ranchers" width="260">
   <h1>Order a Jolly Rancher from Jacky</h1>
-  <p class="muted">One per person, per day.</p>
+  <p class="muted">Pick your candy, add it to your cart, and order as many as you like.</p>
 
   {% if success %}<div class="msg ok">Thanks {{ success }}, your {{ candy }} order is in!{% if price %} Remember: that's {{ price_text }} ({{ price_why }}) (we need to make money sorry){% endif %}</div>{% endif %}
   {% set popup = error or signin_error %}
@@ -76,13 +76,24 @@
            placeholder="Or type a different candy" style="margin-top:16px">
     <p class="muted" style="margin:6px 0 0">Leave the box empty to order the candy selected above. <strong>Custom candy costs $3.00.</strong></p>
     <div style="margin-top:18px"><label for="qty">How many do you want?</label></div>
-    <input id="qty" name="qty" type="number" min="1" max="32" step="1" inputmode="numeric" value="{{ qty or 1 }}" required style="max-width:110px">
-    <p class="muted" style="margin:6px 0 0">Bulk orders cost a little more: 5+ is +10%, 10+ is +20%, 20+ is +30% on each piece. Max 32.</p>
+    <input id="qty" name="qty" type="number" min="1" max="{{ max_qty }}" step="1" inputmode="numeric" value="{{ qty or 1 }}" required style="max-width:110px">
+    <p class="muted" style="margin:6px 0 0">Bigger orders cost a bit more per piece: {% for n, p in bulk_tiers|reverse %}{{ n }}+ pieces is +{{ p }}%{{ ", " if not loop.last else "" }}{% endfor %}. Max {{ max_qty }} pieces per order.</p>
+    <button type="button" id="addCart" class="full" style="margin-top:14px">+ Add to cart</button>
+    <div id="cartBox" style="display:none;margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff">
+      <strong>Your cart</strong>
+      <div id="cartLines"></div>
+    </div>
+    <div id="calc" class="card" style="margin:12px 0 0;padding:12px 14px;text-align:left" aria-live="polite">
+      <strong id="calcTitle">Your total</strong>
+      <div id="calcLine" class="muted" style="margin-top:4px"></div>
+      <div id="calcTotal" style="font-size:1.6rem;font-weight:800;margin-top:2px">$0.00</div>
+    </div>
+    <input type="hidden" name="cart" id="cartField" value="">
     <div style="margin-top:18px"><label for="pickup">When and Where to collect candy</label></div>
     <input id="pickup" name="pickup" type="text" maxlength="80" required value="{{ pickup or '' }}" placeholder="e.g. Lunch, or Block 2 Science">
     <p class="muted" style="margin:6px 0 8px">(Lunch, breaks between classes, or classes that you're in with Jacky)</p>
     {% if has_pdf %}<button type="button" id="schedBtn">View Jacky's schedule</button>{% endif %}
-    <button type="submit" class="primary full">Submit order</button>
+    <button type="submit" class="primary full" id="submitBtn">Submit order</button>
     <p class="muted" style="margin:8px 0 0;text-align:center">Press the button to order. Enter in a text box won't submit.</p>
   </form>
 
@@ -172,7 +183,7 @@ applyTheme(savedColor);
       b.style.cssText = 'max-width:85%;padding:6px 10px;border-radius:12px;white-space:pre-wrap;word-break:break-word;' +
         (mine ? 'background:var(--accent);color:#fff' : 'background:#eef0f4');
       const t = document.createElement('span'); t.className = 'muted'; t.style.fontSize = '11px';
-      t.textContent = (mine ? 'You' : 'Admin') + ' · ' + new Date(m.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
+      t.textContent = (mine ? 'You' : 'Staff' + (m.staff ? ' (' + m.staff + ')' : '')) + ' · ' + new Date(m.at).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
       d.append(b, t); log.append(d);
     });
     lastId = msgs[msgs.length - 1].id;
@@ -289,6 +300,63 @@ if (candyInput) {
   sync();
 }
 
+
+// ---- cart + order total calculator ----
+(function () {
+  const qtyEl = document.getElementById('qty'), calcTotal = document.getElementById('calcTotal'), calcLine = document.getElementById('calcLine');
+  if (!qtyEl || !calcTotal) return;
+  const TIERS = {{ bulk_tiers|tojson }}, MAXQ = {{ max_qty }};
+  const form = document.getElementById('orderForm'), cartBox = document.getElementById('cartBox'), cartLines = document.getElementById('cartLines');
+  const money = c => c >= 100 ? '$' + (c / 100).toFixed(2) : c + '\u00a2';
+  let cart = [];
+  try { cart = JSON.parse(sessionStorage.getItem('jrCart') || '[]'); if (!Array.isArray(cart)) cart = []; } catch (e) { cart = []; }
+  const pctFor = n => { const t = TIERS.find(t => n >= t[0]); return t ? t[1] : 0; };
+  function current() {
+    const candy = document.getElementById('candy'), other = document.getElementById('other'), color = document.getElementById('color');
+    let q = parseInt(qtyEl.value, 10); if (!(q >= 1)) q = 1; if (q > MAXQ) q = MAXQ;
+    const o = other.value.trim();
+    if (o) return {candy: candy.value, other: o, color: '', qty: q, base: 300, what: o + ' (custom)'};
+    if (candy.value === 'Jolly Rancher') {
+      const any = !color.value || color.value === 'Any';
+      return {candy: candy.value, other: '', color: color.value || 'Any', qty: q, base: any ? 10 : 25, what: 'Jolly Rancher (' + (any ? 'any color' : color.value) + ')'};
+    }
+    const op = candy.selectedOptions[0];
+    return {candy: candy.value, other: '', color: '', qty: q, base: parseInt(op && op.dataset.cents, 10) || 0, what: candy.value};
+  }
+  const save = () => { try { sessionStorage.setItem('jrCart', JSON.stringify(cart)); } catch (e) {} };
+  function draw() {
+    const lines = cart.length ? cart : [current()];
+    const pieces = lines.reduce((n, l) => n + l.qty, 0), pct = pctFor(pieces);
+    const total = lines.reduce((n, l) => n + Math.round(l.base * (100 + pct) / 100) * l.qty, 0);
+    calcTotal.textContent = '$' + (total / 100).toFixed(2);
+    document.getElementById('calcTitle').textContent = cart.length ? 'Cart total' : 'Your total';
+    calcLine.textContent = pieces + ' piece' + (pieces === 1 ? '' : 's') + (cart.length ? ' in your cart' : ' \u00d7 ' + lines[0].what + ' at ' + money(Math.round(lines[0].base * (100 + pct) / 100)) + ' each') + (pct ? ' (includes ' + pct + '% bulk charge)' : '') + (pieces > MAXQ ? ' \u2014 too many! Max ' + MAXQ + ' per order' : '');
+    cartBox.style.display = cart.length ? '' : 'none';
+    cartLines.textContent = '';
+    cart.forEach((l, i) => {
+      const row = document.createElement('div'); row.className = 'row'; row.style.cssText = 'justify-content:space-between;flex-wrap:nowrap;margin-top:6px';
+      const t = document.createElement('span'); t.textContent = l.qty + ' \u00d7 ' + l.what + ' \u2014 ' + money(Math.round(l.base * (100 + pct) / 100) * l.qty);
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'sm'; x.textContent = 'Remove';
+      x.addEventListener('click', () => { cart.splice(i, 1); save(); draw(); });
+      row.append(t, x); cartLines.append(row);
+    });
+    document.getElementById('submitBtn').textContent = cart.length ? 'Place order (' + pieces + ' piece' + (pieces === 1 ? '' : 's') + ')' : 'Submit order';
+  }
+  document.getElementById('addCart').addEventListener('click', () => {
+    const c = current(), pieces = cart.reduce((n, l) => n + l.qty, 0) + c.qty;
+    if (pieces > MAXQ) { document.getElementById('errText').textContent = 'One order can have at most ' + MAXQ + ' pieces in total.'; document.getElementById('errDialog').showModal(); return; }
+    const same = cart.find(l => l.candy === c.candy && l.color === c.color && l.other === c.other);
+    if (same) same.qty += c.qty; else cart.push(c);
+    save(); qtyEl.value = 1; draw();
+  });
+  form.addEventListener('submit', () => {
+    document.getElementById('cartField').value = cart.length ? JSON.stringify(cart.map(l => ({candy: l.candy, color: l.color, other: l.other, qty: l.qty}))) : '';
+    if (cart.length) { cart = []; save(); }
+  });
+  ['input', 'change', 'click'].forEach(ev => form.addEventListener(ev, () => setTimeout(draw, 0)));
+  draw();
+})();
+
 // Enter inside a text box must not submit; only the button does.
 ['orderForm', 'signinForm', 'verifyForm'].forEach(id => {
   const f = document.getElementById(id);
@@ -301,8 +369,8 @@ document.getElementById('qrClose').addEventListener('click', () => dlg.close());
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 const copyBtn = document.getElementById('copyBtn');
 copyBtn.addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(location.origin + '/'); copyBtn.textContent = 'Copied!'; }
-  catch (e) { copyBtn.textContent = location.origin + '/'; }
+  try { await navigator.clipboard.writeText('https://bit.ly/jackyjj'); copyBtn.textContent = 'Copied!'; }
+  catch (e) { copyBtn.textContent = 'https://bit.ly/jackyjj'; }
   setTimeout(() => copyBtn.textContent = 'Copy link', 2000);
 });
 </script>

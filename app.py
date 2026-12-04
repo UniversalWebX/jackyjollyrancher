@@ -46,9 +46,10 @@ if USE_PG:
 
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
-MAX_QTY = 32
+MAX_QTY = 16
+STAFF = ["Jacky", "Naveed", "Darian", "Mansack"]        # fixed staff profiles; each has their own login and activity log
 # small bulk surcharge: (minimum quantity, percent added to each piece), checked from the biggest tier down
-BULK_TIERS = ((20, 30), (10, 20), (5, 10))
+BULK_TIERS = ((12, 50), (8, 35), (5, 20), (3, 10))
 
 
 def bulk_percent(qty):
@@ -188,6 +189,19 @@ def init_db():
             paid INTEGER NOT NULL DEFAULT 0,
             note TEXT NOT NULL DEFAULT '')""")
         db.q("CREATE INDEX IF NOT EXISTS idx_sales_day ON sales(day)")
+        # staff-only chat (recipient 'all' = group chat, otherwise a staff name) and the activity log
+        db.q(f"""CREATE TABLE IF NOT EXISTS staff_msgs (
+            id {pk},
+            sender TEXT NOT NULL,
+            recipient TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TEXT NOT NULL)""")
+        db.q(f"""CREATE TABLE IF NOT EXISTS logs (
+            id {pk},
+            at TEXT NOT NULL,
+            staff TEXT NOT NULL,
+            action TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT '')""")
 
 
 init_db()
@@ -270,6 +284,9 @@ def snapshot():
             "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
             "sales": [list(r) for r in db.q(
                 "SELECT id, order_id, day, name, item, color, pickup, cents, paid, note FROM sales ORDER BY id").fetchall()],
+            "staff_msgs": [list(r) for r in db.q(
+                "SELECT id, sender, recipient, body, created_at FROM staff_msgs ORDER BY id").fetchall()],
+            "logs": [list(r) for r in db.q("SELECT id, at, staff, action, detail FROM logs ORDER BY id").fetchall()],
             "push_subs": [list(r) for r in db.q("SELECT endpoint, phone, sub, created_at FROM push_subs ORDER BY endpoint").fetchall()],
             "notify": [list(r) for r in db.q("SELECT phone, email FROM notify ORDER BY phone").fetchall()],
             "messages": [list(r) for r in db.q(
@@ -288,6 +305,8 @@ def _valid(data):
                 and all(len(r) == 2 for r in data.get("settings", []))
                 and all(len(r) == 6 for r in data.get("messages", []))
                 and all(len(r) == 10 for r in data.get("sales", []))
+                and all(len(r) == 5 for r in data.get("staff_msgs", []))
+                and all(len(r) == 5 for r in data.get("logs", []))
                 and all(len(r) == 4 for r in data.get("push_subs", []))
                 and all(len(r) == 2 for r in data.get("notify", [])))
     except TypeError:
@@ -298,7 +317,7 @@ def replace_all(data):
     """Replace the whole database with the contents of the backup file (all-or-nothing)."""
     with _write_lock, DB() as db:
         for t in ("orders", "allowances", "settings") + (("accounts",) if "accounts" in data else ()) + (("messages",) if "messages" in data else ()) \
-                + (("sales",) if "sales" in data else ()) + (("push_subs",) if "push_subs" in data else ()) + (("notify",) if "notify" in data else ()):
+                + (("sales",) if "sales" in data else ()) + (("staff_msgs",) if "staff_msgs" in data else ()) + (("logs",) if "logs" in data else ()) + (("push_subs",) if "push_subs" in data else ()) + (("notify",) if "notify" in data else ()):
             db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
             r = list(r) + [""] * (11 - len(r))     # older backup files lack the color/phone/fulfilled_at/pickup columns
@@ -309,6 +328,10 @@ def replace_all(data):
             db.q("INSERT INTO messages (id, phone, sender, body, created_at, seen) VALUES (?,?,?,?,?,?)", r)
         for r in data.get("sales", []):
             db.q("INSERT INTO sales (id, order_id, day, name, item, color, pickup, cents, paid, note) VALUES (?,?,?,?,?,?,?,?,?,?)", r)
+        for r in data.get("staff_msgs", []):
+            db.q("INSERT INTO staff_msgs (id, sender, recipient, body, created_at) VALUES (?,?,?,?,?)", r)
+        for r in data.get("logs", []):
+            db.q("INSERT INTO logs (id, at, staff, action, detail) VALUES (?,?,?,?,?)", r)
         for r in data.get("push_subs", []):
             db.q("INSERT INTO push_subs (endpoint, phone, sub, created_at) VALUES (?,?,?,?)", r)
         for r in data.get("notify", []):
@@ -321,6 +344,8 @@ def replace_all(data):
             db.q("SELECT setval(pg_get_serial_sequence('orders','id'), COALESCE((SELECT MAX(id) FROM orders),0)+1, false)")
             db.q("SELECT setval(pg_get_serial_sequence('messages','id'), COALESCE((SELECT MAX(id) FROM messages),0)+1, false)")
             db.q("SELECT setval(pg_get_serial_sequence('sales','id'), COALESCE((SELECT MAX(id) FROM sales),0)+1, false)")
+            for t_ in ("staff_msgs", "logs"):
+                db.q(f"SELECT setval(pg_get_serial_sequence('{t_}','id'), COALESCE((SELECT MAX(id) FROM {t_}),0)+1, false)")
 
 
 def _hash(data):
@@ -659,11 +684,59 @@ def check_csrf():
         abort(400)
 
 
+def staff_password(name):
+    """Each staff member can have their own password (env STAFF_PASSWORD_JACKY, ...); otherwise ADMIN_PASSWORD is used."""
+    return os.environ.get("STAFF_PASSWORD_" + name.upper(), "") or ADMIN_PASSWORD
+
+
+def log_event(staff, action, detail=""):
+    """Add a line to the activity log (never raises, so logging can't break a request)."""
+    try:
+        with _write_lock, DB() as db:
+            db.q("INSERT INTO logs (at, staff, action, detail) VALUES (?,?,?,?)",
+                 (datetime.now(TZ).isoformat(timespec="seconds"), staff, action[:80], detail[:300]))
+            db.q("DELETE FROM logs WHERE id NOT IN (SELECT id FROM logs ORDER BY id DESC LIMIT 3000)")
+        if GH_ON:
+            _dirty.set()
+    except Exception:
+        pass
+
+
+LOG_LABELS = {
+    "/admin/order/": "Order changed", "/admin/stock": "Stock changed", "/admin/menu/add": "Menu item added/updated",
+    "/admin/menu/remove": "Menu item removed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
+    "/admin/block": "Blocked someone", "/admin/unblock": "Unblocked someone", "/admin/account/add": "Account added",
+    "/admin/account/delete": "Account removed", "/admin/limit": "Limit changed", "/admin/default": "Default limit changed",
+    "/admin/sales/update": "Sales row edited", "/admin/sales/add": "Sales row added", "/admin/sales/delete": "Sales row deleted",
+    "/admin/sales/grid": "Weekly sales cell edited", "/admin/backup/save": "Saved backup now", "/admin/logout": "Logged out",
+    "/admin/chat/send": "Replied to a student", "/admin/team/send": "Staff chat message",
+}
+LOG_SKIP_FIELDS = {"csrf", "password", "body", "roster", "pdf", "ids"}
+
+
+@app.after_request
+def _log_admin_action(resp):
+    staff = getattr(g, "staff", None)
+    if staff and request.method == "POST" and resp.status_code < 400 and request.path.startswith("/admin/") \
+            and not request.path.startswith("/admin/push/") and request.path != "/admin/team/read":
+        label = next((v for k, v in LOG_LABELS.items() if request.path.startswith(k)), request.path)
+        bits = [f"{k}={v[:60]}" for k, v in request.form.items() if k not in LOG_SKIP_FIELDS and v]
+        if request.path.startswith("/admin/order/"):
+            bits.insert(0, "order #" + request.path.split("/")[3])
+        if request.path == "/admin/chat/send":
+            with DB() as db:
+                row = db.q("SELECT name FROM accounts WHERE phone=?", (request.form.get("phone", ""),)).fetchone()
+            bits = ["to " + (row[0] if row else "a student")]
+        log_event(staff, label, ", ".join(bits))
+    return resp
+
+
 def admin_required(f):
     @wraps(f)
     def wrapper(*a, **kw):
-        if not session.get("admin"):
+        if not session.get("admin") or session.get("staff") not in STAFF:
             return redirect(url_for("admin_login"))
+        g.staff = session["staff"]
         if request.method == "POST":
             check_csrf()
         return f(*a, **kw)
@@ -696,7 +769,7 @@ def inject_common():
             menu = get_menu(db)
     else:
         out, has_pdf, cout, menu = [], False, [], MENU
-    return {"colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
+    return {"bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "pending_phone": fmt_phone(pend["phone"]) if pend else None,
             "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
@@ -861,13 +934,13 @@ def vapid_keys():
     return priv, pub
 
 
-def _send_push(phone, text):
+def _send_push(phone, text, title="Staff replied", url="/", tag="chat"):
     if not PUSH_OK:
         return
     priv, _ = vapid_keys()
     with DB() as db:
         subs = db.q("SELECT endpoint, sub FROM push_subs WHERE phone=?", (phone,)).fetchall()
-    payload = json.dumps({"title": "Jacky replied", "body": text[:140], "url": "/"})
+    payload = json.dumps({"title": title, "body": text[:140], "url": url, "tag": tag})
     for endpoint, sub in subs:
         try:
             webpush(json.loads(sub), payload, vapid_private_key=priv, vapid_claims={"sub": "mailto:" + PUSH_CONTACT}, ttl=86400)
@@ -879,13 +952,27 @@ def _send_push(phone, text):
             pass
 
 
+def notify_staff(title, text, url="/admin", tag="staff", only=None, exclude=None):
+    """Push-notify staff members' devices (everyone, or just `only`, never `exclude`)."""
+    names = [n for n in (only or STAFF) if n != exclude]
+
+    def work():
+        for n in names:
+            try:
+                _send_push("staff:" + n, text, title=title, url=url, tag=tag)
+            except Exception:
+                pass
+    if PUSH_OK and names:
+        threading.Thread(target=work, daemon=True).start()
+
+
 def _send_email(to, text, site):
     if not EMAIL_ON or time.time() - _last_email.get(to, 0) < EMAIL_GAP:
         return
     _last_email[to] = time.time()
     body = {"sender": {"name": EMAIL_NAME, "email": EMAIL_FROM}, "to": [{"email": to}],
-            "subject": "Jacky replied to your message",
-            "textContent": f"Jacky wrote:\n\n{text[:500]}\n\nReply on the site: {site}\n"}
+            "subject": "Staff replied to your message",
+            "textContent": f"Staff wrote:\n\n{text[:500]}\n\nReply on the site: {site}\n"}
     req = urllib.request.Request(BREVO_API, data=json.dumps(body).encode(), method="POST", headers={
         "api-key": BREVO_KEY, "content-type": "application/json", "accept": "application/json"})
     try:
@@ -1000,7 +1087,7 @@ MAX_MSG, KEEP_MSGS, KEEP_DAYS = 500, 200, 30
 
 
 def _msgs(db, phone):
-    return [dict(id=r[0], sender=r[1], body=r[2], at=r[3]) for r in db.q(
+    return [dict(id=r[0], sender=r[1].split(":")[0], staff=(r[1].split(":", 1)[1] if ":" in r[1] else ""), body=r[2], at=r[3]) for r in db.q(
         "SELECT id, sender, body, created_at FROM messages WHERE phone=? ORDER BY id DESC LIMIT 100", (phone,)).fetchall()][::-1]
 
 
@@ -1021,9 +1108,9 @@ def chat_get():
     _present[acct["phone"]] = time.time()            # page is open and visible: no alerts needed right now
     with DB() as db:
         if request.args.get("open") != "1":          # cheap poll: just the unread count
-            n = db.q("SELECT COUNT(*) FROM messages WHERE phone=? AND sender='admin' AND seen=0", (acct["phone"],)).fetchone()[0]
+            n = db.q("SELECT COUNT(*) FROM messages WHERE phone=? AND sender LIKE 'admin%' AND seen=0", (acct["phone"],)).fetchone()[0]
             return jsonify(unread=n)
-        db.q("UPDATE messages SET seen=1 WHERE phone=? AND sender='admin' AND seen=0", (acct["phone"],))
+        db.q("UPDATE messages SET seen=1 WHERE phone=? AND sender LIKE 'admin%' AND seen=0", (acct["phone"],))
         return jsonify(unread=0, messages=_msgs(db, acct["phone"]))
 
 
@@ -1044,7 +1131,9 @@ def chat_send():
         if is_blocked(db, acct["phone"], acct["name"]):
             return jsonify(error=BLOCKED_MSG), 403
         _add_message(db, acct["phone"], "user", body)
-        return jsonify(messages=_msgs(db, acct["phone"]))
+        out = jsonify(messages=_msgs(db, acct["phone"]))
+    notify_staff("Message from " + acct["name"], body, url="/admin", tag="student-chat")
+    return out
 
 
 @app.get("/admin/chat")
@@ -1082,7 +1171,7 @@ def admin_chat_send():
     with _write_lock, DB() as db:
         if not db.q("SELECT 1 FROM accounts WHERE phone=?", (phone,)).fetchone():
             abort(404)
-        _add_message(db, phone, "admin", body)
+        _add_message(db, phone, "admin:" + g.staff, body)
         out = jsonify(messages=_msgs(db, phone))
     alert_async(phone, body, request.host_url)
     return out
@@ -1108,25 +1197,45 @@ def order():
     acct = current_account()
     if not acct:
         return render_template("index.html", signin_error="Please create an account or sign in first."), 401
-    other = norm(request.form.get("other", ""))
     pickup = norm(request.form.get("pickup", ""))
-    try:
-        qty = int(request.form.get("qty", "1") or "1")
-    except ValueError:
-        qty = 0
-    ctx = dict(other=other, pickup=pickup, qty=qty if 1 <= qty <= MAX_QTY else 1)
-    if not 1 <= qty <= MAX_QTY:
-        return render_template("index.html", error="Quantity must be a whole number from 1 to 32.", **ctx), 400
+    # lines: either a cart (JSON list from the page) or the single item in the form
+    raw_lines = None
+    if request.form.get("cart"):
+        try:
+            raw_lines = json.loads(request.form["cart"])
+        except ValueError:
+            raw_lines = None
+        if not isinstance(raw_lines, list) or not raw_lines or len(raw_lines) > 12 \
+                or not all(isinstance(x, dict) for x in raw_lines):
+            return render_template("index.html", error="Your cart couldn't be read. Please try again.", pickup=pickup), 400
+    else:
+        raw_lines = [dict(candy=request.form.get("candy", DEFAULT_CANDY), color=request.form.get("color", "Any"),
+                          other=request.form.get("other", ""), qty=request.form.get("qty", "1"))]
+    first = raw_lines[0]
+    ctx = dict(other=norm(str(first.get("other", ""))), pickup=pickup)
     with DB() as db:
         prices = dict(get_menu(db))
-    choice = request.form.get("candy", DEFAULT_CANDY)
-    choice = choice if choice in prices else DEFAULT_CANDY
-    candy = other or choice
-    color = request.form.get("color", "Any")
-    color = "" if (other or choice != DEFAULT_CANDY) else (color if color in COLORS else "Any")
-    label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
-    if len(candy) > 40:
-        return render_template("index.html", error="Candy name is too long (max 40 characters).", **ctx), 400
+    lines = []                                       # (candy, color, other?, qty, base cents)
+    for x in raw_lines:
+        try:
+            qty = int(str(x.get("qty", "1")) or "1")
+        except ValueError:
+            qty = 0
+        if not 1 <= qty <= MAX_QTY:
+            return render_template("index.html", error=f"Quantity must be a whole number from 1 to {MAX_QTY}.", **ctx), 400
+        other = norm(str(x.get("other", "")))
+        choice = str(x.get("candy", DEFAULT_CANDY))
+        choice = choice if choice in prices else DEFAULT_CANDY
+        candy = other or choice
+        color = str(x.get("color", "Any"))
+        color = "" if (other or choice != DEFAULT_CANDY) else (color if color in COLORS else "Any")
+        if len(candy) > 40:
+            return render_template("index.html", error="Candy name is too long (max 40 characters).", **ctx), 400
+        base = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
+        lines.append((candy, color, bool(other), choice, qty, base))
+    pieces = sum(l[4] for l in lines)
+    if pieces > MAX_QTY:
+        return render_template("index.html", error=f"One order can have at most {MAX_QTY} pieces in total (your cart has {pieces}).", **ctx), 400
     if not pickup:
         return render_template("index.html", error="Please say where to collect your candy (lunch, a break, or a class with Jacky).", **ctx), 400
     if len(pickup) > 80:
@@ -1135,35 +1244,41 @@ def order():
         return render_template("index.html", error="Slow down a little and try again in a minute.", **ctx), 429
 
     day, phone, name = today(), acct["phone"], acct["name"]
+    pct = bulk_percent(pieces)                        # the bulk charge depends on the size of the whole order
     with _write_lock, DB() as db:
         if is_blocked(db, phone, name):
             return render_template("index.html", error=BLOCKED_MSG, **ctx), 403
-        out = out_of_stock(db)
-        if not other and choice in candies_out(db):
-            return render_template("index.html", error=f"Sorry, {choice} is out of stock right now. Pick something else.", **ctx), 409
-        if color and color != "Any" and color in out:
-            return render_template("index.html", error=f"Sorry, {color} Jolly Ranchers are out of stock. Pick another color.", **ctx), 409
-        if color == "Any" and all(c in out for c in COLORS if c != "Any"):
-            return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
-        cents = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
-        base_cents, pct = cents, bulk_percent(qty)
-        cents = int(round(base_cents * (100 + pct) / 100))      # price of each piece after the bulk surcharge
-        # one order row (and one sales row) per piece; the admin list groups them back into one order by timestamp
+        out, cout = out_of_stock(db), candies_out(db)
+        for candy, color, is_other, choice, qty, base in lines:
+            if not is_other and choice in cout:
+                return render_template("index.html", error=f"Sorry, {choice} is out of stock right now. Pick something else.", **ctx), 409
+            if color and color != "Any" and color in out:
+                return render_template("index.html", error=f"Sorry, {color} Jolly Ranchers are out of stock. Pick another color.", **ctx), 409
+            if color == "Any" and all(c in out for c in COLORS if c != "Any"):
+                return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
         stamp = datetime.now(TZ).isoformat(timespec="seconds")
-        for _ in range(qty):
-            db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
-                 (name, key_of(name), candy, color, phone, day, stamp, pickup))
-            oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
-            db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
-                 (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
-    why = "custom candy" if other else "any color" if color == "Any" else "you chose a color" if color else candy
-    total = cents * qty
-    each = f"${cents / 100:.2f}" if cents >= 100 else f"{cents} cents"
-    price_text = (f"${total / 100:.2f}" if total >= 100 else f"{total} cents") + (f" total, {each} each" if qty > 1 else "")
-    if pct:
-        why += f", includes a {pct}% bulk charge"
-    return render_template("index.html", success=name, candy=(f"{qty} × " if qty > 1 else "") + label, price=total,
-                           price_text=price_text, price_why=why)
+        total, labels = 0, []
+        for candy, color, is_other, choice, qty, base in lines:
+            cents = int(round(base * (100 + pct) / 100))      # price of each piece after the bulk charge
+            total += cents * qty
+            label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
+            labels.append(f"{qty} × {label}" if (qty > 1 or len(lines) > 1) else label)
+            # one order row (and one sales row) per piece; the staff list groups them back by timestamp
+            for _ in range(qty):
+                db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
+                     (name, key_of(name), candy, color, phone, day, stamp, pickup))
+                oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
+                db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
+                     (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
+    summary = ", ".join(labels)
+    log_event("(customer)", "Order placed", f"{name}: {summary}, ${total / 100:.2f}")
+    notify_staff("New order", f"{name}: {summary}" + (f" · {pickup}" if pickup else ""), tag="order")
+    price_text = f"${total / 100:.2f}" if total >= 100 else f"{total} cents"
+    why = f"{pieces} piece{'s' if pieces != 1 else ''}" + (f", includes a {pct}% bulk charge" if pct else "")
+    if len(lines) == 1 and lines[0][4] == 1 and not pct:
+        c0 = lines[0]
+        why = "custom candy" if c0[2] else "any color" if c0[1] == "Any" else "you chose a color" if c0[1] else c0[0]
+    return render_template("index.html", success=name, candy=summary, price=total, price_text=price_text, price_why=why)
 
 
 @app.get("/healthz")
@@ -1180,14 +1295,19 @@ def admin_login():
         if rate_limited("login", 8, 300):
             return render_template("login.html", error="Too many attempts. Wait a few minutes."), 429
         pw = request.form.get("password", "")
-        if ADMIN_PASSWORD and hmac.compare_digest(pw.encode(), ADMIN_PASSWORD.encode()):
+        user = next((n for n in STAFF if n.casefold() == request.form.get("username", "").strip().casefold()), "")
+        want = staff_password(user) if user else ""
+        if user and want and hmac.compare_digest(pw.encode(), want.encode()):
             session["admin"] = True
+            session["staff"] = user
             session.permanent = True
-            return redirect(url_for("admin"))
-        return render_template("login.html", error="Wrong password."), 401
-    if not ADMIN_PASSWORD:
-        return render_template("login.html", error="ADMIN_PASSWORD is not set on the server."), 500
-    return render_template("login.html")
+            log_event(user, "Logged in")
+            return redirect(url_for("admin", welcome=1))
+        log_event(user or "?", "Failed login", f"username tried: {request.form.get('username', '')[:30]}")
+        return render_template("login.html", error="Wrong username or password.", staff=STAFF), 401
+    if not ADMIN_PASSWORD and not any(staff_password(n) for n in STAFF):
+        return render_template("login.html", error="ADMIN_PASSWORD is not set on the server.", staff=STAFF), 500
+    return render_template("login.html", staff=STAFF)
 
 
 @app.post("/admin/logout")
@@ -1274,7 +1394,7 @@ def load_admin_data():
 def admin():
     with DB() as db:
         roster_text = get_setting(db, "roster")
-    return render_template("admin.html", roster_text=roster_text, **load_admin_data())
+    return render_template("admin.html", roster_text=roster_text, staff=g.staff, staff_list=STAFF, **load_admin_data())
 
 
 @app.get("/admin/data")
@@ -1812,6 +1932,195 @@ def admin_schedule():
         flash("Schedule PDF saved. Signed-in students can now open it from the order form."
               + (w or " Backed up to GitHub."), "err" if w else "ok")
     return redirect(url_for("admin"))
+
+
+# ---------- staff push alerts ----------
+@app.get("/admin/push/status")
+@admin_required
+def admin_push_status():
+    with DB() as db:
+        n = db.q("SELECT COUNT(*) FROM push_subs WHERE phone=?", ("staff:" + g.staff,)).fetchone()[0]
+    return jsonify(push=PUSH_OK, devices=n, key=vapid_keys()[1] if PUSH_OK else "", staff=g.staff)
+
+
+@app.post("/admin/push/subscribe")
+@admin_required
+def admin_push_subscribe():
+    if not PUSH_OK:
+        abort(403)
+    sub = request.get_json(silent=True) or {}
+    ok = (isinstance(sub.get("endpoint"), str) and sub["endpoint"].startswith("https://") and len(sub["endpoint"]) < 800
+          and isinstance(sub.get("keys"), dict) and sub["keys"].get("p256dh") and sub["keys"].get("auth"))
+    if not ok:
+        return jsonify(error="Bad subscription."), 400
+    clean = {"endpoint": sub["endpoint"], "keys": {"p256dh": str(sub["keys"]["p256dh"])[:200], "auth": str(sub["keys"]["auth"])[:100]}}
+    key = "staff:" + g.staff
+    with _write_lock, DB() as db:
+        db.q("""INSERT INTO push_subs (endpoint, phone, sub, created_at) VALUES (?,?,?,?)
+                ON CONFLICT (endpoint) DO UPDATE SET phone=excluded.phone, sub=excluded.sub""",
+             (clean["endpoint"], key, json.dumps(clean), datetime.now(TZ).isoformat(timespec="seconds")))
+        db.q("DELETE FROM push_subs WHERE phone=? AND endpoint NOT IN "
+             "(SELECT endpoint FROM push_subs WHERE phone=? ORDER BY created_at DESC LIMIT 6)", (key, key))
+    log_event(g.staff, "Turned on notifications on a device")
+    return jsonify(ok=True)
+
+
+@app.post("/admin/push/unsubscribe")
+@admin_required
+def admin_push_unsubscribe():
+    endpoint = (request.get_json(silent=True) or {}).get("endpoint", "")
+    with _write_lock, DB() as db:
+        db.q("DELETE FROM push_subs WHERE phone=? AND endpoint=?", ("staff:" + g.staff, endpoint))
+    return jsonify(ok=True)
+
+
+# ---------- staff chat: group chat + private messages between staff ----------
+def _team_read(db, me):
+    try:
+        v = json.loads(get_setting(db, "team_read:" + me, "") or "{}")
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _team_thread(db, me, other):
+    if other == "all":
+        rows = db.q("SELECT id, sender, body, created_at FROM staff_msgs WHERE recipient='all' ORDER BY id DESC LIMIT 100").fetchall()
+    else:
+        rows = db.q("""SELECT id, sender, body, created_at FROM staff_msgs WHERE recipient<>'all' AND
+                       ((sender=? AND recipient=?) OR (sender=? AND recipient=?)) ORDER BY id DESC LIMIT 100""",
+                    (me, other, other, me)).fetchall()
+    return [dict(id=r[0], sender=r[1], body=r[2], at=r[3]) for r in rows][::-1]
+
+
+def _mark_team_read(db, me, other, msgs):
+    if msgs:
+        rd = _team_read(db, me)
+        rd[other] = max(rd.get(other, 0), msgs[-1]["id"])
+        put_setting(db, "team_read:" + me, json.dumps(rd))
+
+
+@app.get("/admin/team")
+@admin_required
+def admin_team():
+    me = g.staff
+    with DB() as db:
+        rd = _team_read(db, me)
+        out = []
+        for other in ["all"] + [n for n in STAFF if n != me]:
+            if other == "all":
+                q, args = "recipient='all' AND sender<>?", (me,)
+                last = db.q("SELECT body, sender FROM staff_msgs WHERE recipient='all' ORDER BY id DESC LIMIT 1").fetchone()
+            else:
+                q, args = "sender=? AND recipient=?", (other, me)
+                last = db.q("""SELECT body, sender FROM staff_msgs WHERE recipient<>'all' AND
+                               ((sender=? AND recipient=?) OR (sender=? AND recipient=?)) ORDER BY id DESC LIMIT 1""",
+                            (me, other, other, me)).fetchone()
+            unread = db.q(f"SELECT COUNT(*) FROM staff_msgs WHERE {q} AND id>?", args + (rd.get(other, 0),)).fetchone()[0]
+            out.append(dict(who=other, name="Staff group chat" if other == "all" else other, unread=unread,
+                            last=((last[1] + ": " if last and other == "all" else "") + last[0])[:60] if last else ""))
+    return jsonify(threads=out, unread=sum(t["unread"] for t in out), me=me)
+
+
+@app.get("/admin/team/thread")
+@admin_required
+def admin_team_thread():
+    other = request.args.get("with", "all")
+    if other != "all" and (other not in STAFF or other == g.staff):
+        abort(404)
+    with _write_lock, DB() as db:
+        msgs = _team_thread(db, g.staff, other)
+        _mark_team_read(db, g.staff, other, msgs)
+    return jsonify(messages=msgs, me=g.staff)
+
+
+@app.post("/admin/team/send")
+@admin_required
+def admin_team_send():
+    other, body = request.form.get("with", "all"), norm(request.form.get("body", ""))
+    if other != "all" and (other not in STAFF or other == g.staff):
+        abort(404)
+    if not body or len(body) > MAX_MSG:
+        return jsonify(error=f"Message must be 1-{MAX_MSG} characters."), 400
+    now = datetime.now(TZ)
+    with _write_lock, DB() as db:
+        db.q("INSERT INTO staff_msgs (sender, recipient, body, created_at) VALUES (?,?,?,?)",
+             (g.staff, other, body, now.isoformat(timespec="seconds")))
+        db.q("DELETE FROM staff_msgs WHERE id NOT IN (SELECT id FROM staff_msgs ORDER BY id DESC LIMIT 3000)")
+        msgs = _team_thread(db, g.staff, other)
+        _mark_team_read(db, g.staff, other, msgs)
+    if other == "all":
+        notify_staff("Staff group chat · " + g.staff, body, tag="team-all", exclude=g.staff)
+    else:
+        notify_staff("Message from " + g.staff, body, tag="team-" + g.staff, only=[other])
+    return jsonify(messages=msgs, me=g.staff)
+
+
+# ---------- activity log ----------
+@app.get("/admin/logs")
+@admin_required
+def admin_logs():
+    who = request.args.get("staff", "")
+    with DB() as db:
+        if who in STAFF or who in ("(customer)", "?"):
+            rows = db.q("SELECT id, at, staff, action, detail FROM logs WHERE staff=? ORDER BY id DESC LIMIT 300", (who,)).fetchall()
+        else:
+            rows = db.q("SELECT id, at, staff, action, detail FROM logs ORDER BY id DESC LIMIT 300").fetchall()
+    return jsonify(logs=[dict(id=r[0], at=r[1], staff=r[2], action=r[3], detail=r[4]) for r in rows])
+
+
+# ---------- sales stats for the charts ----------
+@app.get("/admin/stats")
+@admin_required
+def admin_stats():
+    try:
+        n = max(7, min(120, int(request.args.get("days", "30"))))
+    except ValueError:
+        n = 30
+    end = datetime.now(TZ).date()
+    start = end - timedelta(days=n - 1)
+    with DB() as db:
+        sales = db.q("SELECT day, item, color, cents, paid, name FROM sales").fetchall()
+        stamps = db.q("SELECT created_at, day FROM orders").fetchall()
+    daily = {(start + timedelta(days=i)).isoformat(): [0, 0] for i in range(n)}
+    items, colors, people = {}, {}, {}
+    total = paid = pieces = 0
+    all_days = {}
+    for day, item, color, cents, is_paid, name in sales:
+        total += cents
+        paid += cents if is_paid else 0
+        pieces += 1
+        all_days[day] = all_days.get(day, 0) + cents
+        if day in daily:
+            daily[day][0] += cents
+            daily[day][1] += 1
+        if start.isoformat() <= day <= end.isoformat():
+            it = items.setdefault(item or "(blank)", [0, 0]); it[0] += 1; it[1] += cents
+            if item == DEFAULT_CANDY:
+                co = colors.setdefault(color or "Any", [0, 0]); co[0] += 1; co[1] += cents
+            pe = people.setdefault(name or "(blank)", [0, 0]); pe[0] += 1; pe[1] += cents
+    hours = [0] * 24
+    for created, day in stamps:
+        if start.isoformat() <= (day or "") <= end.isoformat():
+            try:
+                hours[int(created[11:13])] += 1
+            except (ValueError, IndexError):
+                pass
+    wd = [0] * 7
+    for day, cents in all_days.items():
+        try:
+            wd[datetime.fromisoformat(day).weekday()] += cents
+        except ValueError:
+            pass
+    best = max(all_days.items(), key=lambda kv: kv[1], default=("", 0))
+    srt = lambda d: [dict(label=k, pieces=v[0], cents=v[1]) for k, v in sorted(d.items(), key=lambda kv: -kv[1][1])]
+    return jsonify(
+        days=n,
+        kpi=dict(total=total, paid=paid, unpaid=total - paid, pieces=pieces, active_days=len([d for d in all_days.values() if d]),
+                 avg_day=round(total / len(all_days)) if all_days else 0, best_day=best[0], best_cents=best[1],
+                 range_total=sum(v[0] for v in daily.values())),
+        daily=[dict(day=d, cents=v[0], pieces=v[1]) for d, v in daily.items()],
+        items=srt(items)[:12], colors=srt(colors), people=srt(people)[:8], hours=hours, weekdays=wd)
 
 
 @app.post("/admin/order/<int:oid>/status")
