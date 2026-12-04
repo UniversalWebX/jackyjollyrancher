@@ -47,6 +47,12 @@ if USE_PG:
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
 MAX_QTY = 32
+# small bulk surcharge: (minimum quantity, percent added to each piece), checked from the biggest tier down
+BULK_TIERS = ((20, 30), (10, 20), (5, 10))
+
+
+def bulk_percent(qty):
+    return next((p for n, p in BULK_TIERS if qty >= n), 0)
 COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
 # Menu: (name, price in cents). Jolly Rancher has no fixed price here because it depends on the color (10c any / 25c chosen).
 # Every item can be marked out of stock in the admin panel. Prices of the extras were set at roughly 1.5x-2x store cost.
@@ -1140,6 +1146,8 @@ def order():
         if color == "Any" and all(c in out for c in COLORS if c != "Any"):
             return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
         cents = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
+        base_cents, pct = cents, bulk_percent(qty)
+        cents = int(round(base_cents * (100 + pct) / 100))      # price of each piece after the bulk surcharge
         # one order row (and one sales row) per piece; the admin list groups them back into one order by timestamp
         stamp = datetime.now(TZ).isoformat(timespec="seconds")
         for _ in range(qty):
@@ -1152,6 +1160,8 @@ def order():
     total = cents * qty
     each = f"${cents / 100:.2f}" if cents >= 100 else f"{cents} cents"
     price_text = (f"${total / 100:.2f}" if total >= 100 else f"{total} cents") + (f" total, {each} each" if qty > 1 else "")
+    if pct:
+        why += f", includes a {pct}% bulk charge"
     return render_template("index.html", success=name, candy=(f"{qty} × " if qty > 1 else "") + label, price=total,
                            price_text=price_text, price_why=why)
 
