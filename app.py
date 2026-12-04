@@ -69,7 +69,17 @@ MENU = [
     ("Hershey milk chocolate bar", 150),
     ("Skor bar", 150),
     ("Chocolate toonies", 175),
+    ("Kit Kat bar", 150),
+    ("Mini Kit Kat", 50),
+    ("Mini Chips Ahoy (handful)", 100),
 ]
+# Built-in product photos (static/products). Photos staff upload in the Menu tab win over these.
+PRODUCT_IMG = {
+    "Jolly Rancher": "jolly", "Jolly Rancher gummies (mini pack)": "gummies", "Rockets": "rockets", "Aero": "aero",
+    "Gum (1 piece)": "gum", "Gum (whole pack)": "gum", "Sour Patch Kids (handful)": "sour", "Maynards Fuzzy Peach (handful)": "maynards",
+    "Kit Kat bar": "kitkat", "Mini Kit Kat": "minikitkat", "Mini Chips Ahoy (handful)": "chips",
+}
+NEW_MENU_V1 = [("Kit Kat bar", 150), ("Mini Kit Kat", 50), ("Mini Chips Ahoy (handful)", 100)]
 # MENU above is only the starting menu. The live menu is edited in the admin page and kept in the database
 # (settings key "menu"), so it survives restarts and is included in the GitHub backup.
 # --- real phone check: a texted code (Twilio Verify). Off unless all three variables are set. ---
@@ -596,14 +606,17 @@ def get_setting(db, key, default=""):
 def _startup_rename():
     with DB() as _rdb:
         rename_staff(_rdb)
+        if not get_setting(_rdb, "menu_added_v1"):            # one time: add the new items to a menu that already exists
+            items = get_menu(_rdb)
+            have = {n.casefold() for n, _ in items}
+            items += [(n, c) for n, c in NEW_MENU_V1 if n.casefold() not in have]
+            save_menu(_rdb, items)
+            put_setting(_rdb, "menu_added_v1", "1")
 
 
 def put_setting(db, key, value):
     db.q("""INSERT INTO settings (key, value) VALUES (?,?)
             ON CONFLICT (key) DO UPDATE SET value=excluded.value""", (key, value))
-
-
-_startup_rename()
 
 
 def roster_list(db):
@@ -627,6 +640,9 @@ def get_menu(db):
 
 def save_menu(db, items):
     put_setting(db, "menu", json.dumps([[n, c] for n, c in items if n != DEFAULT_CANDY]))
+
+
+_startup_rename()
 
 
 def get_photos(db):
@@ -849,7 +865,7 @@ def inject_common():
     if request.endpoint in ("index", "order", "signin", "verify"):
         with DB() as db:
             photos = {k: len(v) for k, v in get_photos(db).items()}
-    return {"photos": photos, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
+    return {"photos": photos, "builtin": PRODUCT_IMG, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "verify_on": VERIFY_ON, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "pending_phone": fmt_phone(pend["phone"]) if pend else None,
             "account": current_account() if request.endpoint in ("index", "order", "signin", "verify") else None}
@@ -1470,7 +1486,7 @@ def load_admin_data():
         "backup": backup_text(), "roster_n": roster_n, "has_pdf": has_pdf,
         "stock": [dict(color=c, out=c in out) for c in COLORS if c != "Any"],
         "candy_stock": [dict(candy=n, out=n in cout) for n, _ in menu],
-        "menu": [dict(name=n, cents=c, photo=n in photos) for n, c in menu],
+        "menu": [dict(name=n, cents=c, photo=n in photos, builtin=PRODUCT_IMG.get(n, "")) for n, c in menu],
         "blocks": [dict(i=i, type=b["t"], label=b["label"]) for i, b in enumerate(blocks)],
         "verify": ("Phone check: texted codes ON (%d of %d texts used today)" % (
                        _sms_budget["n"] if _sms_budget["day"] == day else 0, SMS_DAILY_CAP)) if VERIFY_ON
