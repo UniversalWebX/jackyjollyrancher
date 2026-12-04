@@ -1,4 +1,6 @@
 import atexit
+import csv
+import io
 import base64
 import hashlib
 import hmac
@@ -166,6 +168,19 @@ def init_db():
         db.q("""CREATE TABLE IF NOT EXISTS push_subs (
             endpoint TEXT PRIMARY KEY, phone TEXT NOT NULL, sub TEXT NOT NULL, created_at TEXT NOT NULL)""")
         db.q("CREATE TABLE IF NOT EXISTS notify (phone TEXT PRIMARY KEY, email TEXT NOT NULL)")
+        # sales ledger: one row per sale, created automatically for each order and freely editable by the admin
+        db.q(f"""CREATE TABLE IF NOT EXISTS sales (
+            id {pk},
+            order_id BIGINT NOT NULL DEFAULT 0,
+            day TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            item TEXT NOT NULL DEFAULT '',
+            color TEXT NOT NULL DEFAULT '',
+            pickup TEXT NOT NULL DEFAULT '',
+            cents INTEGER NOT NULL DEFAULT 0,
+            paid INTEGER NOT NULL DEFAULT 0,
+            note TEXT NOT NULL DEFAULT '')""")
+        db.q("CREATE INDEX IF NOT EXISTS idx_sales_day ON sales(day)")
 
 
 init_db()
@@ -246,6 +261,8 @@ def snapshot():
             "allowances": [list(r) for r in db.q(
                 "SELECT name_key, display_name, daily_limit FROM allowances ORDER BY name_key").fetchall()],
             "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
+            "sales": [list(r) for r in db.q(
+                "SELECT id, order_id, day, name, item, color, pickup, cents, paid, note FROM sales ORDER BY id").fetchall()],
             "push_subs": [list(r) for r in db.q("SELECT endpoint, phone, sub, created_at FROM push_subs ORDER BY endpoint").fetchall()],
             "notify": [list(r) for r in db.q("SELECT phone, email FROM notify ORDER BY phone").fetchall()],
             "messages": [list(r) for r in db.q(
@@ -263,6 +280,7 @@ def _valid(data):
                 and all(len(r) == 3 for r in data.get("allowances", []))
                 and all(len(r) == 2 for r in data.get("settings", []))
                 and all(len(r) == 6 for r in data.get("messages", []))
+                and all(len(r) == 10 for r in data.get("sales", []))
                 and all(len(r) == 4 for r in data.get("push_subs", []))
                 and all(len(r) == 2 for r in data.get("notify", [])))
     except TypeError:
@@ -273,7 +291,7 @@ def replace_all(data):
     """Replace the whole database with the contents of the backup file (all-or-nothing)."""
     with _write_lock, DB() as db:
         for t in ("orders", "allowances", "settings") + (("accounts",) if "accounts" in data else ()) + (("messages",) if "messages" in data else ()) \
-                + (("push_subs",) if "push_subs" in data else ()) + (("notify",) if "notify" in data else ()):
+                + (("sales",) if "sales" in data else ()) + (("push_subs",) if "push_subs" in data else ()) + (("notify",) if "notify" in data else ()):
             db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
             r = list(r) + [""] * (11 - len(r))     # older backup files lack the color/phone/fulfilled_at/pickup columns
@@ -282,6 +300,8 @@ def replace_all(data):
             db.q("INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)", r)
         for r in data.get("messages", []):
             db.q("INSERT INTO messages (id, phone, sender, body, created_at, seen) VALUES (?,?,?,?,?,?)", r)
+        for r in data.get("sales", []):
+            db.q("INSERT INTO sales (id, order_id, day, name, item, color, pickup, cents, paid, note) VALUES (?,?,?,?,?,?,?,?,?,?)", r)
         for r in data.get("push_subs", []):
             db.q("INSERT INTO push_subs (endpoint, phone, sub, created_at) VALUES (?,?,?,?)", r)
         for r in data.get("notify", []):
@@ -293,6 +313,7 @@ def replace_all(data):
         if USE_PG:
             db.q("SELECT setval(pg_get_serial_sequence('orders','id'), COALESCE((SELECT MAX(id) FROM orders),0)+1, false)")
             db.q("SELECT setval(pg_get_serial_sequence('messages','id'), COALESCE((SELECT MAX(id) FROM messages),0)+1, false)")
+            db.q("SELECT setval(pg_get_serial_sequence('sales','id'), COALESCE((SELECT MAX(id) FROM sales),0)+1, false)")
 
 
 def _hash(data):
@@ -1117,9 +1138,12 @@ def order():
             return render_template(
                 "index.html", error=f"Sorry {name}, you've already ordered your Jolly Rancher for today. Come back tomorrow!",
                 **ctx), 429
+        cents = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
         db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
              (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
-    cents = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
+        oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
+        db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
+             (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
     why = "custom candy" if other else "any color" if color == "Any" else "you chose a color" if color else candy
     return render_template("index.html", success=name, candy=label, price=cents,
                            price_text=(f"${cents / 100:.2f}" if cents >= 100 else f"{cents} cents"), price_why=why)
@@ -1351,6 +1375,280 @@ def admin_stock():
         (cur.add if make_out else cur.discard)(color)
         put_setting(db, "out_of_stock", ",".join(c for c in COLORS if c in cur))
     flash(f"{color} is now {'OUT OF STOCK' if make_out else 'back in stock'}.", "ok")
+    return redirect(url_for("admin"))
+
+
+# ---------- sales sheet (editable) ----------
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SALE_COLS = ("name", "item", "color", "pickup", "note")
+
+
+def _money_cents(text):
+    """Like _price_cents but 0 is allowed (free / comped) and the cap is $1000."""
+    t = str(text).strip().lower().replace("$", "").replace(",", "").replace(" ", "")
+    try:
+        if t.endswith("cents"):
+            v = int(t[:-5])
+        elif t.endswith("c") and "." not in t:
+            v = int(t[:-1])
+        else:
+            v = int(round(float(t or "0") * 100))
+    except ValueError:
+        return None
+    return v if 0 <= v <= 100000 else None
+
+
+def sync_sales(db, day):
+    """Make sure every order of that day has a sale row (older orders, or orders from before this feature)."""
+    rows = db.q("""SELECT o.id, o.name, o.candy, o.color, o.pickup FROM orders o
+                   WHERE o.day=? AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.order_id=o.id) ORDER BY o.id""", (day,)).fetchall()
+    if not rows:
+        return
+    prices = dict(get_menu(db))
+    for oid, name, candy, color, pickup in rows:
+        if candy in prices and candy != DEFAULT_CANDY:
+            cents = prices[candy] or 0
+        elif candy == DEFAULT_CANDY:
+            cents = 10 if color in ("", "Any") else 25
+        else:
+            cents = 300
+        db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
+             (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
+
+
+def _sales_rows(db, day):
+    return [dict(id=r[0], day=r[1], name=r[2], item=r[3], color=r[4], pickup=r[5], cents=r[6], paid=bool(r[7]), note=r[8])
+            for r in db.q("SELECT id, day, name, item, color, pickup, cents, paid, note FROM sales "
+                          + ("" if day == "all" else "WHERE day=? ") + "ORDER BY day, id", (() if day == "all" else (day,))).fetchall()]
+
+
+def _day_arg():
+    d = request.args.get("day", "") or today()
+    return d if (d == "all" or DAY_RE.match(d)) else today()
+
+
+@app.get("/admin/sales")
+@admin_required
+def admin_sales():
+    day = _day_arg()
+    with _write_lock, DB() as db:
+        if day != "all":
+            sync_sales(db, day)
+        rows = _sales_rows(db, day)
+    return jsonify(day=day, rows=rows, total=sum(r["cents"] for r in rows),
+                   paid=sum(r["cents"] for r in rows if r["paid"]))
+
+
+@app.post("/admin/sales/update")
+@admin_required
+def admin_sales_update():
+    f, field, val = request.form, request.form.get("field", ""), request.form.get("value", "")
+    try:
+        sid = int(f.get("id", ""))
+    except ValueError:
+        abort(400)
+    if field in SALE_COLS:
+        val = norm(val)[:80 if field != "note" else 200]
+        col, arg = field, val
+    elif field == "price":
+        arg = _money_cents(val)
+        if arg is None:
+            return jsonify(error="Enter a price like 1.50 (between 0 and $1000)."), 400
+        col = "cents"
+    elif field == "paid":
+        col, arg = "paid", 1 if val == "1" else 0
+    elif field == "day":
+        if not DAY_RE.match(val):
+            return jsonify(error="Date must look like 2026-12-04."), 400
+        col, arg = "day", val
+    else:
+        abort(400)
+    with _write_lock, DB() as db:
+        db.q(f"UPDATE sales SET {col}=? WHERE id=?", (arg, sid))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/sales/add")
+@admin_required
+def admin_sales_add():
+    day = request.form.get("day", "")
+    day = day if DAY_RE.match(day) else today()
+    with _write_lock, DB() as db:
+        db.q("INSERT INTO sales (order_id, day) VALUES (0, ?)", (day,))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/sales/delete")
+@admin_required
+def admin_sales_delete():
+    try:
+        sid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    with _write_lock, DB() as db:
+        db.q("DELETE FROM sales WHERE id=?", (sid,))
+    return jsonify(ok=True)
+
+
+def _csv_cell(v):
+    v = str(v)
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v      # stop spreadsheet formula injection
+
+
+@app.get("/admin/sales.csv")
+@admin_required
+def admin_sales_csv():
+    day = _day_arg()
+    with _write_lock, DB() as db:
+        if day != "all":
+            sync_sales(db, day)
+        rows = _sales_rows(db, day)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Date", "Name", "Item", "Color", "Collect where", "Price", "Paid", "Note"])
+    for r in rows:
+        w.writerow([r["day"], _csv_cell(r["name"]), _csv_cell(r["item"]), _csv_cell(r["color"]), _csv_cell(r["pickup"]),
+                    f"{r['cents'] / 100:.2f}", "yes" if r["paid"] else "no", _csv_cell(r["note"])])
+    w.writerow([])
+    w.writerow(["Total", "", "", "", "", f"{sum(r['cents'] for r in rows) / 100:.2f}", "", ""])
+    w.writerow(["Paid", "", "", "", "", f"{sum(r['cents'] for r in rows if r['paid']) / 100:.2f}", "", ""])
+    resp = Response("\ufeff" + buf.getvalue(), mimetype="text/csv; charset=utf-8")
+    resp.headers["Content-Disposition"] = f'attachment; filename="jolly-sales-{day}.csv"'
+    return resp
+
+
+# ---------- weekly sheet (template from the owner's spreadsheet: one row per week, Mon-Fri columns) ----------
+GRID_START = datetime(2026, 11, 30).date()          # a Monday: the week that contains Dec 1, 2026
+GRID_WEEKS = 30
+DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+GRID_SEED = {"2026-11-30": "N/A", "2026-12-01": "N/A", "2026-12-02": "N/A"}   # days before sales began
+
+
+def _grid_overrides(db):
+    try:
+        v = json.loads(get_setting(db, "sales_grid", "") or "{}")
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _seed_sales(db):
+    """One-time: put the owner's existing spreadsheet numbers in (Thu Dec 3 $3.80, Fri Dec 4 $1.50)."""
+    if get_setting(db, "sales_seeded", ""):
+        return
+    for day, cents in (("2026-12-03", 380), ("2026-12-04", 150)):
+        db.q("INSERT INTO sales (order_id, day, name, item, cents, paid, note) VALUES (0,?,?,?,?,1,?)",
+             (day, "Earlier sales", "From first spreadsheet", cents, "imported"))
+    put_setting(db, "sales_seeded", "1")
+    if not get_setting(db, "sales_grid", ""):
+        put_setting(db, "sales_grid", json.dumps(GRID_SEED))
+
+
+def _grid(db):
+    ov = _grid_overrides(db)
+    sums = {d: c for d, c in db.q("SELECT day, SUM(cents) FROM sales GROUP BY day").fetchall()}
+    weeks = []
+    for w in range(GRID_WEEKS):
+        start = GRID_START + timedelta(days=7 * w)
+        cells = []
+        for i in range(5):
+            d = (start + timedelta(days=i)).isoformat()
+            if d in ov:
+                cells.append(dict(day=d, value=ov[d], kind="manual"))
+            elif d in sums:
+                cells.append(dict(day=d, value=round(sums[d] / 100, 2), kind="auto"))
+            else:
+                cells.append(dict(day=d, value="", kind=""))
+        nums = [c["value"] for c in cells if isinstance(c["value"], (int, float))]
+        weeks.append(dict(start=start.isoformat(), cells=cells, total=round(sum(nums), 2),
+                          avg=round(sum(nums) / len(nums), 2) if nums else 0))
+    return weeks
+
+
+@app.get("/admin/sales/grid")
+@admin_required
+def admin_sales_grid():
+    with _write_lock, DB() as db:
+        _seed_sales(db)
+        return jsonify(days=DAY_NAMES, weeks=_grid(db))
+
+
+@app.post("/admin/sales/grid")
+@admin_required
+def admin_sales_grid_set():
+    day, val = request.form.get("day", ""), request.form.get("value", "").strip()
+    if not DAY_RE.match(day):
+        abort(400)
+    if val == "":
+        stored = None
+    elif val.lower() in ("n/a", "na"):
+        stored = "N/A"
+    else:
+        c = _money_cents(val)
+        if c is None:
+            return jsonify(error="Enter an amount like 3.80, N/A, or leave it empty."), 400
+        stored = round(c / 100, 2)
+    with _write_lock, DB() as db:
+        ov = _grid_overrides(db)
+        if stored is None:
+            ov.pop(day, None)
+        else:
+            ov[day] = stored
+        put_setting(db, "sales_grid", json.dumps(ov))
+    return jsonify(ok=True)
+
+
+@app.get("/admin/sales.xlsx")
+@admin_required
+def admin_sales_xlsx():
+    import openpyxl
+    from openpyxl.styles import Font
+    with _write_lock, DB() as db:
+        _seed_sales(db)
+        weeks, rows = _grid(db), _sales_rows(db, "all")
+    wb = openpyxl.Workbook()
+    ws0 = wb.active
+    ws0.title = "Pricing"
+    ws = wb.create_sheet("Sales")
+    ws.append(["Week"] + ["Day"] * 5 + ["Total money", "Avg. Per Day"])
+    ws.append(["---------------------"] + DAY_NAMES)
+    for r, w in enumerate(weeks, start=3):
+        ws.cell(r, 1, datetime.fromisoformat(w["start"])).number_format = "yyyy-mm-dd"
+        for i, c in enumerate(w["cells"]):
+            if c["value"] != "":
+                cell = ws.cell(r, 2 + i, c["value"])
+                if c["value"] != "N/A":
+                    cell.number_format = '"$"#,##0.00'
+        ws.cell(r, 7, f"=SUM(B{r}:F{r})").number_format = '"$"#,##0.00'
+        ws.cell(r, 8, f"=IFERROR(AVERAGE(B{r}:F{r}), 0)").number_format = '"$"#,##0.00'
+    ws.column_dimensions["A"].width = 12.4
+    ws.column_dimensions["G"].width = 14.6
+    ws.column_dimensions["H"].width = 12
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    led = wb.create_sheet("Orders log")
+    led.append(["Date", "Name", "Item", "Color", "Collect where", "Price", "Paid", "Note"])
+    for r in rows:
+        led.append([r["day"], _csv_cell(r["name"]), _csv_cell(r["item"]), _csv_cell(r["color"]), _csv_cell(r["pickup"]),
+                    r["cents"] / 100, "yes" if r["paid"] else "no", _csv_cell(r["note"])])
+        led.cell(led.max_row, 6).number_format = '"$"#,##0.00'
+    for c in led[1]:
+        c.font = Font(bold=True)
+    buf = io.BytesIO()
+    wb.save(buf)
+    resp = Response(buf.getvalue(), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp.headers["Content-Disposition"] = 'attachment; filename="Jolly_Ranchers_Spreadsheet.xlsx"'
+    return resp
+
+
+@app.post("/admin/backup/save")
+@admin_required
+def admin_backup_save():
+    w = save_check()
+    if w:
+        flash(w.strip(), "err")
+    else:
+        flash("Saved to GitHub just now.", "ok")
     return redirect(url_for("admin"))
 
 
