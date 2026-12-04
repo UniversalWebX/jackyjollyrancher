@@ -46,6 +46,7 @@ if USE_PG:
 
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
+MAX_QTY = 32
 COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
 # Menu: (name, price in cents). Jolly Rancher has no fixed price here because it depends on the color (10c any / 25c chosen).
 # Every item can be marked out of stock in the admin panel. Prices of the extras were set at roughly 1.5x-2x store cost.
@@ -1107,9 +1108,9 @@ def order():
         qty = int(request.form.get("qty", "1") or "1")
     except ValueError:
         qty = 0
-    ctx = dict(other=other, pickup=pickup, qty=qty if 1 <= qty <= 99 else 1)
-    if not 1 <= qty <= 99:
-        return render_template("index.html", error="Quantity must be a whole number from 1 to 99.", **ctx), 400
+    ctx = dict(other=other, pickup=pickup, qty=qty if 1 <= qty <= MAX_QTY else 1)
+    if not 1 <= qty <= MAX_QTY:
+        return render_template("index.html", error="Quantity must be a whole number from 1 to 32.", **ctx), 400
     with DB() as db:
         prices = dict(get_menu(db))
     choice = request.form.get("candy", DEFAULT_CANDY)
@@ -1139,10 +1140,11 @@ def order():
         if color == "Any" and all(c in out for c in COLORS if c != "Any"):
             return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
         cents = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
-        # one order row (and one sales row) per piece, so the daily limit and the sales totals count every piece
+        # one order row (and one sales row) per piece; the admin list groups them back into one order by timestamp
+        stamp = datetime.now(TZ).isoformat(timespec="seconds")
         for _ in range(qty):
             db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
-                 (name, key_of(name), candy, color, phone, day, datetime.now(TZ).isoformat(timespec="seconds"), pickup))
+                 (name, key_of(name), candy, color, phone, day, stamp, pickup))
             oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
             db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
                  (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
@@ -1196,6 +1198,30 @@ def _hidden(status, fulfilled_at):
         return False
 
 
+def _group_orders(rows):
+    """Pieces ordered together (same person, item, time, status) show as ONE order with a quantity."""
+    groups = {}
+    for r in rows:
+        key = (r[7], r[5], r[6], r[9], r[2], r[3], r[8])
+        g_ = groups.get(key)
+        if g_:
+            g_["ids"].append(r[0])
+            g_["qty"] += 1
+        else:
+            groups[key] = dict(id=r[0], ids=[r[0]], qty=1, name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5],
+                               color=r[6], phone=fmt_phone(r[7]), fulfilled_at=r[8], pickup=r[9])
+    return list(groups.values())
+
+
+def _ids_arg(oid):
+    """The order id from the URL, plus any others in the same grouped order (form field ids='1,2,3')."""
+    ids = {oid}
+    for part in request.form.get("ids", "").split(",")[:MAX_QTY]:
+        if part.strip().isdigit():
+            ids.add(int(part))
+    return sorted(ids)
+
+
 def load_admin_data():
     day = today()
     with DB() as db:
@@ -1224,9 +1250,7 @@ def load_admin_data():
         "verify": ("Phone check: texted codes ON (%d of %d texts used today)" % (
                        _sms_budget["n"] if _sms_budget["day"] == day else 0, SMS_DAILY_CAP)) if VERIFY_ON
                   else "Phone check: OFF. Only the number's format is checked. Add the Twilio settings to text a code.",
-        "orders": [dict(id=r[0], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5], color=r[6],
-                        phone=fmt_phone(r[7]), fulfilled_at=r[8], pickup=r[9])
-                   for r in rows if not _hidden(r[3], r[8])],
+        "orders": _group_orders([r for r in rows if not _hidden(r[3], r[8])]),
         "allowances": [dict(key=r[0], name=r[1], limit=r[2], used=r[3],
                             phone=fmt_phone(r[0]) if (r[0].isdigit() or r[0].startswith("+")) else "")
                        for r in allow],
@@ -1785,8 +1809,9 @@ def admin_schedule():
 def admin_status(oid):
     status = "done" if request.form.get("status") == "done" else "new"
     with _write_lock, DB() as db:
-        db.q("UPDATE orders SET status=?, fulfilled_at=? WHERE id=?",
-             (status, datetime.now(TZ).isoformat(timespec="seconds") if status == "done" else "", oid))
+        for i in _ids_arg(oid):
+            db.q("UPDATE orders SET status=?, fulfilled_at=? WHERE id=?",
+                 (status, datetime.now(TZ).isoformat(timespec="seconds") if status == "done" else "", i))
     return redirect(url_for("admin"))
 
 
@@ -1794,7 +1819,8 @@ def admin_status(oid):
 @admin_required
 def admin_delete(oid):
     with _write_lock, DB() as db:
-        db.q("DELETE FROM orders WHERE id=?", (oid,))
+        for i in _ids_arg(oid):
+            db.q("DELETE FROM orders WHERE id=?", (i,))
     return redirect(url_for("admin"))
 
 

@@ -6,11 +6,33 @@
   .tabs button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer}
   .tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
   section[hidden]{display:none}
+  @media(max-width:700px){
+    html{-webkit-text-size-adjust:100%}
+    body{overflow-x:hidden}
+    .wrap.wide{padding:14px 12px}
+    .wrap.wide .card{padding:12px}
+    .wrap.wide .muted{font-size:.9rem}
+    .wrap.wide h1{font-size:1.5rem}
+    .wrap.wide button.sm,.wrap.wide a.btn.sm{font-size:.95rem;padding:8px 12px}
+    .tabs button{font-size:1rem;padding:8px 14px}
+    /* tables become one card per row so nothing is cut off */
+    table:not(.sheet),table:not(.sheet) tbody{display:block;width:100%}
+    table:not(.sheet) thead{display:none}
+    table:not(.sheet) tr{display:block;border:1px solid var(--line);border-radius:10px;margin:8px 0;padding:8px 10px;background:#fff}
+    table:not(.sheet) td{display:block;border:0;padding:3px 0;font-size:1rem;text-align:left!important}
+    table:not(.sheet) td:empty{display:none}
+    table:not(.sheet) td form{display:inline-block;margin:6px 6px 0 0}
+    table.sheet th,table.sheet td{font-size:.9rem}
+    #gridTable td.n input{min-width:58px;width:62px;font-size:.95rem}
+    .row{flex-wrap:wrap}
+    .row input[type=text],.row input[type=number]{flex:1 1 100%!important;max-width:none!important}
+  }
   .wrap.wide .card{padding:12px 14px;margin-bottom:10px}
   .wrap.wide .card h2{font-size:17px;margin:0 0 6px}
   .wrap.wide table th,.wrap.wide table td{padding:4px 6px}
   .wrap.wide .muted{font-size:13px}
   .wrap.wide .hr{margin:10px 0}
+  .qty{display:inline-block;background:var(--accent);color:#fff;border-radius:999px;padding:0 8px;font-weight:700;font-size:13px}
   table.sheet input{width:100%;min-width:70px;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;font:inherit;font-size:14px}
   table.sheet input:hover{border-color:var(--line)}
   table.sheet input:focus{border-color:var(--accent);background:#fff;outline:none}
@@ -220,10 +242,10 @@ function render(d){
   document.getElementById('orders').innerHTML = d.orders.map(o => {
     const t = new Date(o.created_at).toLocaleString();
     const next = o.status === 'done' ? 'new' : 'done';
-    return `<tr><td><strong>${esc(o.name)}</strong>${o.phone ? '<br><span class="muted">' + esc(o.phone) + '</span>' : ''}</td><td>${esc(o.candy)}${o.color ? ' <span class="muted">(' + esc(o.color === 'Any' ? 'any color' : o.color) + ')</span>' : ''}</td><td>${esc(o.pickup || '')}</td><td>${esc(t)}</td>
+    return `<tr><td><strong>${esc(o.name)}</strong>${o.phone ? '<br><span class="muted">' + esc(o.phone) + '</span>' : ''}</td><td>${o.qty > 1 ? '<span class="qty">' + o.qty + '×</span> ' : ''}${esc(o.candy)}${o.color ? ' <span class="muted">(' + esc(o.color === 'Any' ? 'any color' : o.color) + ')</span>' : ''}</td><td>${esc(o.pickup || '')}</td><td>${esc(t)}</td>
       <td><span class="pill ${o.status}">${o.status === 'done' ? 'fulfilled' : 'new'}</span></td>
-      <td style="text-align:right">${btn(`/admin/order/${o.id}/status`, {status: next}, o.status==='done'?'Undo':'Mark fulfilled', '')}
-      ${btn(`/admin/order/${o.id}/delete`, {}, 'Delete', '')}</td></tr>`;
+      <td style="text-align:right">${btn(`/admin/order/${o.id}/status`, {status: next, ids: o.ids.join(',')}, o.status==='done'?'Undo':'Mark fulfilled', '')}
+      ${btn(`/admin/order/${o.id}/delete`, {ids: o.ids.join(',')}, 'Delete', '')}</td></tr>`;
   }).join('');
   document.getElementById('rosterN') && (document.getElementById('rosterN').textContent = d.roster_n);
   document.getElementById('menuRows').innerHTML = d.menu.map(m =>
