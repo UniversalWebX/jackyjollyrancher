@@ -47,7 +47,7 @@ if USE_PG:
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
 MAX_QTY = 16
-STAFF = ["Jacky", "Naveed", "Darian", "Mansack"]        # fixed staff profiles; each has their own login and activity log
+STAFF = ["Jacky", "Naveed", "Darian", "Mani 🐒"]        # fixed staff profiles; each has their own login and activity log
 # small bulk surcharge: (minimum quantity, percent added to each piece), checked from the biggest tier down
 BULK_TIERS = ((12, 50), (8, 35), (5, 20), (3, 10))
 
@@ -243,6 +243,18 @@ def merge_pieces(db):
             db.q("DELETE FROM orders WHERE id=?", (oid,))
 
 
+def rename_staff(db):
+    """Mansack is now 'Mani 🐒': carry his old chat, log and push history over (also after a restore from an old backup)."""
+    old, new = "Mansack", "Mani 🐒"
+    db.q("UPDATE staff_msgs SET sender=? WHERE sender=?", (new, old))
+    db.q("UPDATE staff_msgs SET recipient=? WHERE recipient=?", (new, old))
+    db.q("UPDATE logs SET staff=? WHERE staff=?", (new, old))
+    db.q("UPDATE messages SET sender=? WHERE sender=?", ("admin:" + new, "admin:" + old))
+    db.q("UPDATE push_subs SET phone=? WHERE phone=?", ("staff:" + new, "staff:" + old))
+    if not get_setting(db, "team_read:" + new, "") and get_setting(db, "team_read:" + old, ""):
+        put_setting(db, "team_read:" + new, get_setting(db, "team_read:" + old, ""))
+
+
 init_db()
 with DB() as _mdb:
     merge_pieces(_mdb)
@@ -384,6 +396,7 @@ def replace_all(data):
             db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", r)
         for r in data.get("settings", []):
             db.q("INSERT INTO settings (key, value) VALUES (?,?)", r)
+        rename_staff(db)
         merge_pieces(db)                           # backups from before quantities were stored have one row per piece
         if USE_PG:
             db.q("SELECT setval(pg_get_serial_sequence('orders','id'), COALESCE((SELECT MAX(id) FROM orders),0)+1, false)")
@@ -581,9 +594,17 @@ def get_setting(db, key, default=""):
     return row[0] if row else default
 
 
+def _startup_rename():
+    with DB() as _rdb:
+        rename_staff(_rdb)
+
+
 def put_setting(db, key, value):
     db.q("""INSERT INTO settings (key, value) VALUES (?,?)
             ON CONFLICT (key) DO UPDATE SET value=excluded.value""", (key, value))
+
+
+_startup_rename()
 
 
 def roster_list(db):
@@ -731,7 +752,8 @@ def check_csrf():
 
 def staff_password(name):
     """Each staff member can have their own password (env STAFF_PASSWORD_JACKY, ...); otherwise ADMIN_PASSWORD is used."""
-    return os.environ.get("STAFF_PASSWORD_" + name.upper(), "") or ADMIN_PASSWORD
+    key = re.sub(r"[^A-Z0-9]", "", name.upper())          # "Mani 🐒" -> STAFF_PASSWORD_MANI
+    return os.environ.get("STAFF_PASSWORD_" + key, "") or (os.environ.get("STAFF_PASSWORD_MANSACK", "") if key == "MANI" else "") or ADMIN_PASSWORD
 
 
 def log_event(staff, action, detail=""):
@@ -1352,7 +1374,10 @@ def admin_login():
         if rate_limited("login", 8, 300):
             return render_template("login.html", error="Too many attempts. Wait a few minutes."), 429
         pw = request.form.get("password", "")
-        user = next((n for n in STAFF if n.casefold() == request.form.get("username", "").strip().casefold()), "")
+        typed = request.form.get("username", "").strip().casefold()
+        user = next((n for n in STAFF if typed in (n.casefold(), n.split()[0].casefold())), "")
+        if typed == "mansack":
+            user = STAFF[-1]
         want = staff_password(user) if user else ""
         if user and want and hmac.compare_digest(pw.encode(), want.encode()):
             session["admin"] = True

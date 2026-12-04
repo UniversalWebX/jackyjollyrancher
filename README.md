@@ -29,7 +29,7 @@ Students get an alert when an admin replies and they are not looking at the site
 
 ## Staff logins
 
-Staff (Jacky, Naveed, Darian, Mansack) log in at `/admin/login` by picking their name and typing a password.
+Staff (Jacky, Naveed, Darian, Mani 🐒) log in at `/admin/login` by picking their name and typing a password.
 By default everyone uses `ADMIN_PASSWORD`. To give someone their own password, add an environment variable on Render:
 `STAFF_PASSWORD_JACKY`, `STAFF_PASSWORD_NAVEED`, `STAFF_PASSWORD_DARIAN`, `STAFF_PASSWORD_MANSACK`.
 Staff notifications use the same web-push keys as student alerts (nothing extra to set up).
