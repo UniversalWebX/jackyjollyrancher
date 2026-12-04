@@ -85,6 +85,8 @@
     <button type="button" data-tab="orders" class="on">Orders <span id="tOrders" class="pill new" style="display:none"></span></button>
     <button type="button" data-tab="sales">Sales</button>
     <button type="button" data-tab="stats">Stats</button>
+    <button type="button" data-tab="profits">Profits</button>
+    <button type="button" data-tab="shopping">Shopping list <span id="tShop" class="pill new" style="display:none"></span></button>
     <button type="button" data-tab="menu">Menu &amp; stock</button>
     <button type="button" data-tab="chat">Students <span id="tChat" class="pill new" style="display:none"></span></button>
     <button type="button" data-tab="team">Staff chat <span id="tTeam" class="pill new" style="display:none"></span></button>
@@ -176,6 +178,57 @@
     <h3 class="ch">Busiest hours (orders)</h3><div id="chHours"></div>
     <h3 class="ch">Money by weekday (all time)</h3><div id="chWeek"></div>
     <h3 class="ch">Top customers</h3><div id="chPeople"></div>
+  </div>
+  </section>
+
+  <section data-tab="profits" hidden>
+  <div class="card">
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap">
+      <h2 style="margin:0">Profit tracker</h2>
+      <select id="profDays" style="width:auto;padding:6px 10px;border:1px solid var(--line);border-radius:8px">
+        <option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option>
+      </select>
+    </div>
+    <p class="muted" style="margin:4px 0 8px">Estimated profit = sales minus what the candy cost us (pack price &divide; pieces per pack &times; pieces sold). "Money spent" is real receipts you add below, so Cash profit = sales &minus; money spent.</p>
+    <div id="profKpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0"></div>
+    <div id="profWarn" class="msg" style="display:none;background:#fff7e0;border:1px solid #f1d58a"></div>
+    <h3 class="ch">Estimated profit per day</h3><div id="chProfit"></div>
+    <h3 class="ch">Profit by item</h3>
+    <table><thead><tr><th>Item</th><th>Sold</th><th>Sales</th><th>Cost</th><th>Profit</th></tr></thead><tbody id="profItems"></tbody></table>
+  </div>
+  <div class="card">
+    <h2>What candy costs us</h2>
+    <p class="muted" style="margin-top:0">Starting prices come from published Dollarama shelf prices (Narcity's Dollarama price articles), <strong>not</strong> from the Park Royal store itself, so check them next time you shop at {{ '2002 Park Royal S, West Vancouver' }} and fix anything that's off. Pieces per pack are estimates. Edit a box and click away to save.</p>
+    <div style="overflow-x:auto"><table class="sheet"><thead><tr><th>Item</th><th>Pack price $</th><th>Sold units per pack</th><th>Cost each</th><th>Note</th></tr></thead><tbody id="costRows"></tbody></table></div>
+  </div>
+  <div class="card">
+    <h2>Money spent (receipts)</h2>
+    <div class="row" style="gap:6px;margin-bottom:8px">
+      <input type="text" id="exDesc" placeholder="What did you buy?" maxlength="80" style="flex:2 1 160px;margin:0">
+      <input type="text" id="exAmt" placeholder="Total $" maxlength="10" style="flex:1 1 80px;margin:0">
+      <button type="button" class="primary" id="exAdd">Add</button>
+      <span id="exMsg" class="muted"></span>
+    </div>
+    <table><thead><tr><th>Date</th><th>What</th><th>Who</th><th>$</th><th></th></tr></thead><tbody id="exRows"></tbody></table>
+  </div>
+  </section>
+
+  <section data-tab="shopping" hidden>
+  <div class="card">
+    <h2>Shopping list</h2>
+    <p class="muted" style="margin-top:0">Shared by all staff. Default store: <strong id="shopStore">Dollarama - Park Royal</strong>. When you tick something off you can enter what you paid and it goes into Money spent automatically.</p>
+    <div class="row" style="gap:6px;margin-bottom:8px">
+      <input type="text" id="shName" list="shMenu" placeholder="What to buy" maxlength="60" style="flex:2 1 150px;margin:0">
+      <datalist id="shMenu"></datalist>
+      <input type="number" id="shQty" min="1" max="999" value="1" style="flex:0 0 70px;margin:0">
+      <input type="text" id="shEst" placeholder="Est. $ each" maxlength="10" style="flex:1 1 90px;margin:0">
+      <button type="button" class="primary" id="shAdd">Add</button>
+      <span id="shMsg" class="muted"></span>
+    </div>
+    <div id="shSugg"></div>
+    <table><thead><tr><th></th><th>Item</th><th>Qty</th><th>Est.</th><th>Added by</th><th></th></tr></thead><tbody id="shRows"></tbody></table>
+    <p class="muted" id="shTotal" style="margin:8px 0 0"></p>
+    <button type="button" class="sm" id="shClear" style="margin-top:6px">Clear bought items</button>
   </div>
   </section>
 
@@ -531,6 +584,102 @@ const jpostA = (url, obj) => fetch(url, {method: 'POST', credentials: 'same-orig
   }
 })();
 
+// ---- profits tracker ----
+async function loadProfits(){
+  if (document.querySelector('section[data-tab="profits"]').hidden) return;
+  try {
+    const d = await getJSON('/admin/profits?days=' + document.getElementById('profDays').value), k = d.kpi;
+    document.getElementById('profKpis').innerHTML = [
+      ['Sales', usd2(k.revenue)], ['Candy cost (est.)', usd2(k.cost)], ['Est. profit', usd2(k.profit)], ['Margin', k.margin + '%'], ['Money spent', usd2(k.spent)], ['Cash profit', usd2(k.cash_profit)]
+    ].map(([a, b]) => `<div class="kpi"><span class="muted">${a}</span><b${/profit/i.test(a) && (a === 'Cash profit' ? k.cash_profit : k.profit) < 0 ? ' style="color:#9b1c1f"' : ''}>${b}</b></div>`).join('');
+    const w = document.getElementById('profWarn');
+    w.style.display = d.unknown.length ? '' : 'none';
+    w.textContent = d.unknown.length ? 'No cost set for: ' + d.unknown.join(', ') + '. Their sales count as pure profit until you add a cost below.' : '';
+    colChart('chProfit', d.daily.map(x => x.day.slice(5)), d.daily.map(x => Math.max(0, x.profit)), c => usd2(c));
+    document.getElementById('profItems').innerHTML = d.items.length ? d.items.map(i =>
+      `<tr><td><strong>${esc(i.item)}</strong>${i.known ? '' : ' <span class="muted">(no cost)</span>'}</td><td>${i.pieces}</td><td>${usd2(i.revenue)}</td><td>${i.known ? usd2(i.cost) : '-'}</td><td><strong style="${i.profit < 0 ? 'color:#9b1c1f' : ''}">${usd2(i.profit)}</strong></td></tr>`).join('')
+      : '<tr><td colspan="5" class="muted">No sales in this period.</td></tr>';
+    if (!document.activeElement || !document.activeElement.closest || !document.activeElement.closest('#costRows')) {
+      document.getElementById('costRows').innerHTML = d.costs.map(c =>
+        `<tr><td><strong>${esc(c.item)}</strong></td>
+         <td class="n"><input data-item="${esc(c.item)}" data-f="pack" value="${c.pack_cents ? (c.pack_cents / 100).toFixed(2) : ''}" placeholder="?"></td>
+         <td class="n"><input data-item="${esc(c.item)}" data-f="per_pack" value="${c.per_pack || ''}" placeholder="?"></td>
+         <td>${c.unit ? c.unit.toFixed(1) + '¢' : '-'}</td>
+         <td><input data-item="${esc(c.item)}" data-f="note" value="${esc(c.note)}" placeholder="where / which size"></td></tr>`).join('');
+    }
+    document.getElementById('exRows').innerHTML = d.expenses.length ? d.expenses.map(e =>
+      `<tr><td>${esc(e.day)}</td><td>${esc(e.desc)}</td><td>${esc(e.by)}</td><td>${usd2(e.cents)}</td><td><button type="button" class="sm" data-exdel="${e.id}">✕</button></td></tr>`).join('')
+      : '<tr><td colspan="5" class="muted">No receipts yet.</td></tr>';
+  } catch(e){}
+}
+document.getElementById('profDays').addEventListener('change', loadProfits);
+document.getElementById('costRows').addEventListener('change', async e => {
+  const el = e.target; if (!el.dataset.f) return;
+  const res = await salePost('/admin/costs/save', {item: el.dataset.item, field: el.dataset.f, value: el.value});
+  if (!res.ok) { el.classList.add('bad'); alert(res.body.error || 'Could not save.'); return; }
+  el.classList.remove('bad'); el.blur(); loadProfits();
+});
+document.getElementById('exAdd').addEventListener('click', async () => {
+  const res = await salePost('/admin/expenses/add', {desc: document.getElementById('exDesc').value, amount: document.getElementById('exAmt').value});
+  const m = document.getElementById('exMsg');
+  if (!res.ok) { m.textContent = res.body.error || 'Could not add.'; m.style.color = '#9b1c1f'; return; }
+  m.textContent = 'Added.'; m.style.color = ''; document.getElementById('exDesc').value = ''; document.getElementById('exAmt').value = ''; loadProfits();
+});
+document.getElementById('exRows').addEventListener('click', async e => {
+  const id = e.target.dataset && e.target.dataset.exdel;
+  if (id && confirm('Delete this receipt?')) { await salePost('/admin/expenses/delete', {id}); loadProfits(); }
+});
+
+// ---- shopping list ----
+async function loadShop(){
+  try {
+    const d = await getJSON('/admin/shopping');
+    const open = d.items.filter(i => !i.done), tS = document.getElementById('tShop');
+    tS.textContent = open.length; tS.style.display = open.length ? '' : 'none';
+    if (document.querySelector('section[data-tab="shopping"]').hidden) return;
+    document.getElementById('shopStore').textContent = d.store;
+    document.getElementById('shMenu').innerHTML = d.menu.map(m => `<option value="${esc(m)}">`).join('');
+    const sorted = [...open, ...d.items.filter(i => i.done)];
+    document.getElementById('shRows').innerHTML = sorted.length ? sorted.map(i =>
+      `<tr style="${i.done ? 'opacity:.55;text-decoration:line-through' : ''}"><td><input type="checkbox" data-shdone="${i.id}" ${i.done ? 'checked' : ''} style="width:auto;margin:0"></td>
+       <td><strong>${esc(i.name)}</strong><br><span class="muted" style="font-size:12px">${esc(i.store)}</span></td><td>${i.qty}</td><td>${i.est_cents ? usd2(i.est_cents * i.qty) : '-'}</td><td>${esc(i.by)}${i.done && i.bought_by ? '<br><span class="muted" style="font-size:12px">bought by ' + esc(i.bought_by) + '</span>' : ''}</td>
+       <td><button type="button" class="sm" data-shdel="${i.id}">✕</button></td></tr>`).join('') : '<tr><td colspan="6" class="muted">The list is empty.</td></tr>';
+    document.getElementById('shTotal').textContent = open.length ? 'Estimated total for what is left: ' + usd2(d.est_total) : '';
+    document.getElementById('shSugg').innerHTML = d.suggestions.length ? '<p class="muted" style="margin:6px 0 4px"><strong>Suggested restock</strong> (based on the last 7 days):</p>' +
+      d.suggestions.map(s => `<button type="button" class="sm" style="margin:0 6px 6px 0" data-shsug='${esc(JSON.stringify(s))}'>+ ${esc(s.name)} ×${s.qty} <span class="muted">(${esc(s.why)})</span></button>`).join('') : '';
+  } catch(e){}
+}
+async function shopAdd(name, qty, est){
+  const res = await salePost('/admin/shopping/add', {name, qty, est});
+  const m = document.getElementById('shMsg');
+  if (!res.ok) { m.textContent = res.body.error || 'Could not add.'; m.style.color = '#9b1c1f'; return; }
+  m.textContent = ''; loadShop();
+}
+document.getElementById('shAdd').addEventListener('click', async () => {
+  await shopAdd(document.getElementById('shName').value, document.getElementById('shQty').value, document.getElementById('shEst').value);
+  document.getElementById('shName').value = ''; document.getElementById('shQty').value = 1; document.getElementById('shEst').value = '';
+});
+document.getElementById('shSugg').addEventListener('click', e => {
+  const b = e.target.closest('[data-shsug]'); if (!b) return;
+  const s = JSON.parse(b.dataset.shsug); shopAdd(s.name, s.qty, s.qty ? (s.est / s.qty / 100).toFixed(2) : '');
+});
+document.getElementById('shRows').addEventListener('click', async e => {
+  const del = e.target.dataset && e.target.dataset.shdel;
+  if (del) { await salePost('/admin/shopping/delete', {id: del}); loadShop(); }
+});
+document.getElementById('shRows').addEventListener('change', async e => {
+  const id = e.target.dataset && e.target.dataset.shdone; if (!id) return;
+  let paid = '';
+  if (e.target.checked) { paid = prompt('What did you pay in total for this? (leave empty to skip tracking it as an expense)', '') || ''; }
+  const res = await salePost('/admin/shopping/done', {id, done: e.target.checked ? '1' : '0', paid});
+  if (!res.ok) alert(res.body.error || 'Could not save.');
+  loadShop(); loadProfits();
+});
+document.getElementById('shClear').addEventListener('click', async () => { if (confirm('Remove all bought items from the list?')) { await salePost('/admin/shopping/delete', {id: 'done'}); loadShop(); } });
+document.getElementById('shName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('shAdd').click(); } });
+setInterval(() => { if (!document.hidden) { loadShop(); loadProfits(); } }, 10000);
+loadShop();
+
 // ---- tabs ----
 function showTab(t){
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
@@ -538,6 +687,8 @@ function showTab(t){
   try { sessionStorage.setItem('adminTab', t); } catch(e){}
   if (t === 'sales') { loadSales(); loadGrid(); }
   if (t === 'stats') loadStats();
+  if (t === 'profits') loadProfits();
+  if (t === 'shopping') loadShop();
   if (t === 'logs') loadLogs();
   if (t === 'team') loadTeam();
 }
