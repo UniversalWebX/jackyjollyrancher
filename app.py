@@ -1956,6 +1956,16 @@ def _unhandled(e):
     return Response("Internal Server Error", status=500, mimetype="text/plain")
 
 
+@app.get("/terms")
+def terms():
+    return render_template("legal.html", kind="terms", title="Terms of Service")
+
+
+@app.get("/privacy")
+def privacy():
+    return render_template("legal.html", kind="privacy", title="Privacy Policy")
+
+
 @app.get("/photo")
 def item_photo():
     """Public: the staff-uploaded picture for a menu item."""
