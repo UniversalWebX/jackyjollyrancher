@@ -105,10 +105,12 @@
     <button type="button" data-tab="sales">Sales</button>
     <button type="button" data-tab="stats">Stats</button>
     <button type="button" data-tab="profits">Profits</button>
+    <button type="button" data-tab="coupons">Coupons</button>
     <div class="grp">Stock</div>
     <button type="button" data-tab="shopping">Shopping &amp; restocks <span id="tShop" class="pill new" style="display:none"></span></button>
     <button type="button" data-tab="menu">Menu &amp; stock</button>
     <div class="grp">Team</div>
+    <button type="button" data-tab="payouts">Payouts</button>
     <button type="button" data-tab="team">Staff chat <span id="tTeam" class="pill new" style="display:none"></span></button>
     <button type="button" data-tab="logs">Activity log</button>
     <button type="button" data-tab="settings">Settings</button>
@@ -128,7 +130,7 @@
   <header class="bar">
     <button type="button" class="sm" id="menuBtn">Menu</button>
     <h1 id="pageTitle">Overview</h1>
-    <div class="st"><p id="backup" style="{% if 'problem' in backup or 'off' in backup %}color:#ff6b72;font-weight:700{% endif %}">{{ backup }}</p><p id="verify">{{ verify }}</p></div>
+    <div class="st"><p id="backup" style="{% if 'problem' in backup or 'off' in backup %}color:#ff6b72;font-weight:700{% endif %}">{{ backup }}</p></div>
   </header>
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
@@ -274,6 +276,38 @@
       <span id="exMsg" class="muted"></span>
     </div>
     <table><thead><tr><th>Date</th><th>What</th><th>Who</th><th>$</th><th></th></tr></thead><tbody id="exRows"></tbody></table>
+  </div>
+  </section>
+
+  <section data-tab="coupons" hidden>
+  <div class="card">
+    <h2>Create a coupon</h2>
+    <p class="muted" style="margin-top:0">Customers type the code in their cart. The discount comes off the order total (after any bulk charge) and the sale is recorded at the discounted price.</p>
+    <div class="row" style="gap:8px">
+      <input type="text" id="cpCode" placeholder="CODE (e.g. FRIDAY10)" maxlength="20" style="flex:1 1 160px;text-transform:uppercase">
+      <select id="cpKind" style="padding:10px;border:1px solid var(--field-line);border-radius:12px;background:var(--field);color:var(--ink)"><option value="pct">% off</option><option value="cents">$ off</option></select>
+      <input type="text" id="cpValue" placeholder="Amount" maxlength="7" style="flex:0 1 100px">
+      <input type="text" id="cpMax" placeholder="Max uses (blank = unlimited)" maxlength="6" style="flex:1 1 190px">
+      <input type="date" id="cpExp" title="Expires (optional)" style="flex:0 1 150px">
+      <button type="button" class="primary" id="cpAdd">Create</button>
+    </div>
+    <p id="cpMsg" class="muted"></p>
+  </div>
+  <div class="card"><h2>Your coupons</h2>
+    <table><thead><tr><th>Code</th><th>Discount</th><th>Used</th><th>Expires</th><th>Status</th><th></th></tr></thead><tbody id="cpRows"></tbody></table>
+    <p id="cpEmpty" class="muted" style="display:none">No coupons yet.</p>
+  </div>
+  </section>
+
+  <section data-tab="payouts" hidden>
+  <div class="card">
+    <h2>Profit split</h2>
+    <p class="muted" style="margin-top:0">Who gets what share of the money. Amounts are worked out automatically from your sales. Change names or percentages any time, add or remove people, and note what you've already paid out.</p>
+    <div class="row" style="gap:8px;margin-bottom:10px"><label class="muted" style="font-weight:600">Split this:</label>
+      <select id="poBasis" style="padding:8px 10px;border:1px solid var(--field-line);border-radius:12px;background:var(--field);color:var(--ink)"><option value="profit">Estimated profit (sales minus candy cost)</option><option value="cash">Cash profit (sales minus money spent)</option></select></div>
+    <div id="poKpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:12px"></div>
+    <table><thead><tr><th>Name</th><th style="width:110px">Share %</th><th>Earned</th><th style="width:130px">Paid out $</th><th>Still owed</th><th></th></tr></thead><tbody id="poRows"></tbody></table>
+    <div class="row" style="margin-top:10px;gap:8px"><button type="button" class="sm" id="poAdd">+ Add person</button><button type="button" class="primary" id="poSave">Save split</button><span id="poMsg" class="muted"></span></div>
   </div>
   </section>
 
@@ -450,7 +484,6 @@ function render(d){
   window.__d = d;
   document.getElementById('count').textContent = `${d.today_count} pieces today (${d.day}) · refreshes every 10 seconds`;
   document.getElementById('backup').textContent = d.backup;
-  document.getElementById('verify').textContent = d.verify;
   const nNew = d.orders.filter(o => o.status !== 'done').length, tO = document.getElementById('tOrders');
   tO.textContent = nNew; tO.style.display = nNew ? '' : 'none';
   document.getElementById('empty').style.display = d.orders.length ? 'none' : 'block';
@@ -487,7 +520,7 @@ function render(d){
 async function refresh(){
   try { const r = await fetch('/admin/data', {credentials:'same-origin'}); if (r.ok) render(await r.json()); } catch(e){}
 }
-render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'verify': verify, 'orders': orders, 'allowances': allowances, 'accounts': accounts, 'stock': stock, 'candy_stock': candy_stock, 'menu': menu, 'blocks': blocks, 'roster_n': roster_n, 'has_pdf': has_pdf}|tojson }});
+render({{ {'day': day, 'default_limit': default_limit, 'today_count': today_count, 'backup': backup, 'orders': orders, 'allowances': allowances, 'accounts': accounts, 'stock': stock, 'candy_stock': candy_stock, 'menu': menu, 'blocks': blocks, 'roster_n': roster_n, 'has_pdf': has_pdf}|tojson }});
 setInterval(refresh, 10000);
 
 // ---- chat ----
@@ -818,8 +851,66 @@ setInterval(() => { if (!document.hidden) loadRestocks(); }, 15000);
   });
 })();
 
+// ---- coupons ----
+async function loadCoupons(){
+  try {
+    const d = await getJSON('/admin/coupons');
+    document.getElementById('cpEmpty').style.display = d.coupons.length ? 'none' : '';
+    document.getElementById('cpRows').innerHTML = d.coupons.map(c => {
+      const dead = !c.active || (c.expires && d.today > c.expires) || (c.max_uses && c.used >= c.max_uses);
+      const why = !c.active ? 'off' : (c.expires && d.today > c.expires) ? 'expired' : (c.max_uses && c.used >= c.max_uses) ? 'used up' : 'live';
+      return `<tr><td><strong>${esc(c.code)}</strong></td><td>${c.kind === 'pct' ? c.value + '% off' : usd2(c.value) + ' off'}</td><td>${c.used}${c.max_uses ? ' / ' + c.max_uses : ''}</td><td>${esc(c.expires || 'never')}</td>
+        <td><span class="pill ${dead ? 'new' : 'done'}">${why}</span></td>
+        <td style="text-align:right"><button type="button" class="sm" data-cptog="${esc(c.code)}">${c.active ? 'Turn off' : 'Turn on'}</button> <button type="button" class="sm" data-cpdel="${esc(c.code)}">Delete</button></td></tr>`;
+    }).join('');
+  } catch(e){}
+}
+document.getElementById('cpAdd').addEventListener('click', async () => {
+  const m = document.getElementById('cpMsg');
+  const r = await salePost('/admin/coupon/add', {code: document.getElementById('cpCode').value, kind: document.getElementById('cpKind').value, value: document.getElementById('cpValue').value, max_uses: document.getElementById('cpMax').value, expires: document.getElementById('cpExp').value});
+  if (!r.ok) { m.textContent = r.body.error || 'Could not create it.'; m.style.color = '#e5484d'; return; }
+  m.textContent = 'Created.'; m.style.color = ''; ['cpCode', 'cpValue', 'cpMax', 'cpExp'].forEach(i => document.getElementById(i).value = ''); loadCoupons();
+});
+document.getElementById('cpRows').addEventListener('click', async e => {
+  const t = e.target;
+  if (t.dataset.cptog) { await salePost('/admin/coupon/toggle', {code: t.dataset.cptog}); loadCoupons(); }
+  else if (t.dataset.cpdel && confirm('Delete coupon ' + t.dataset.cpdel + '?')) { await salePost('/admin/coupon/delete', {code: t.dataset.cpdel}); loadCoupons(); }
+});
+
+// ---- payouts ----
+let poData = null;
+function poDraw(){
+  const d = poData;
+  document.getElementById('poBasis').value = d.basis;
+  document.getElementById('poKpis').innerHTML = [['Sales (all time)', usd2(d.revenue), ''], [d.basis === 'profit' ? 'Estimated profit' : 'Cash profit', usd2(d.profit), 'hot'], ['Split between people', d.total_pct + '%', ''], ['Not assigned yet', usd2(d.unassigned), '']]
+    .map(([a, b, c]) => `<div class="kpi ${c}"><span class="muted">${a}</span><b>${b}</b></div>`).join('');
+  document.getElementById('poRows').innerHTML = d.people.map((p, i) =>
+    `<tr><td><input type="text" data-po="name" data-i="${i}" value="${esc(p.name)}" maxlength="30" style="margin:0"></td>
+     <td><input type="text" data-po="pct" data-i="${i}" value="${p.pct}" inputmode="decimal" style="margin:0"></td>
+     <td><strong>${usd2(p.share)}</strong></td>
+     <td><input type="text" data-po="paid" data-i="${i}" value="${(p.paid / 100).toFixed(2)}" inputmode="decimal" style="margin:0"></td>
+     <td style="${p.owed < 0 ? 'color:#e5484d' : ''}">${usd2(p.owed)}</td>
+     <td style="text-align:right"><button type="button" class="sm" data-podel="${i}">Remove</button></td></tr>`).join('');
+}
+function poRead(){
+  const rows = [...document.querySelectorAll('#poRows tr')];
+  return rows.map(tr => ({name: tr.querySelector('[data-po=name]').value, pct: parseFloat(tr.querySelector('[data-po=pct]').value) || 0, paid: Math.round((parseFloat(tr.querySelector('[data-po=paid]').value) || 0) * 100)}));
+}
+async function loadPayouts(){ try { poData = await getJSON('/admin/payouts'); poDraw(); } catch(e){} }
+async function poSend(){
+  const m = document.getElementById('poMsg');
+  const r = await fetch('/admin/payouts/save', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF': CSRF, 'Content-Type': 'application/json'}, body: JSON.stringify({basis: document.getElementById('poBasis').value, people: poRead()})});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { m.textContent = j.error || 'Could not save.'; m.style.color = '#e5484d'; return false; }
+  m.textContent = 'Saved.'; m.style.color = ''; await loadPayouts(); return true;
+}
+document.getElementById('poSave').addEventListener('click', poSend);
+document.getElementById('poBasis').addEventListener('change', poSend);
+document.getElementById('poAdd').addEventListener('click', () => { poData.people = poRead().map(p => ({...p, share: 0, owed: 0})); poData.people.push({name: '', pct: 0, paid: 0, share: 0, owed: 0}); poDraw(); });
+document.getElementById('poRows').addEventListener('click', e => { const i = e.target.dataset.podel; if (i === undefined) return; poData.people = poRead().map(p => ({...p, share: 0, owed: 0})); poData.people.splice(+i, 1); poDraw(); });
+
 // ---- tabs ----
-const TITLES = {overview: 'Overview', orders: 'Orders', chat: 'Students chat', people: 'People', sales: 'Sales', stats: 'Stats', profits: 'Profits', shopping: 'Shopping & restocks', menu: 'Menu & stock', team: 'Staff chat', logs: 'Activity log', settings: 'Settings'};
+const TITLES = {overview: 'Overview', orders: 'Orders', chat: 'Students chat', people: 'People', sales: 'Sales', stats: 'Stats', profits: 'Profits', coupons: 'Coupons', payouts: 'Payouts', shopping: 'Shopping & restocks', menu: 'Menu & stock', team: 'Staff chat', logs: 'Activity log', settings: 'Settings'};
 function showTab(t){
   if (!TITLES[t]) t = 'overview';
   document.body.classList.remove('nav-open');
@@ -831,6 +922,8 @@ function showTab(t){
   if (t === 'sales') { loadSales(); loadGrid(); }
   if (t === 'stats') loadStats();
   if (t === 'profits') loadProfits();
+  if (t === 'coupons') loadCoupons();
+  if (t === 'payouts') loadPayouts();
   if (t === 'shopping') { loadShop(); loadRestocks(); }
   if (t === 'logs') loadLogs();
   if (t === 'team') loadTeam();
