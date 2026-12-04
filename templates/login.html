@@ -7,7 +7,7 @@
   {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
   <form class="card" method="post" style="text-align:left">
     <label for="un">Who are you?</label>
-    <select id="un" name="username" required style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid #d2d7e2;border-radius:10px;background:#fff;color:var(--ink);margin:6px 0 12px">
+    <select id="un" name="username" required style="width:100%;padding:11px 12px;font-size:1rem;border:1px solid var(--field-line);border-radius:10px;background:var(--field);color:var(--ink);margin:6px 0 12px">
       {% for n in staff %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
     </select>
     <label for="pw">Password</label>

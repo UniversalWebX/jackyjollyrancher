@@ -748,7 +748,7 @@ def log_event(staff, action, detail=""):
 
 
 LOG_LABELS = {
-    "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
+    "/admin/restock": "Restock schedule", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
     "/admin/order/": "Order changed", "/admin/stock": "Stock changed", "/admin/menu/add": "Menu item added/updated",
     "/admin/menu/remove": "Menu item removed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
     "/admin/block": "Blocked someone", "/admin/unblock": "Unblocked someone", "/admin/account/add": "Account added",
@@ -2409,6 +2409,132 @@ def admin_shopping_delete():
                 abort(400)
             items = [i for i in items if i["id"] != iid]
         put_setting(db, "shopping", json.dumps(items))
+    return jsonify(ok=True)
+
+
+# ---------- scheduled restocks ----------
+def _restocks(db):
+    v = _json_setting(db, "restocks", [])
+    return v if isinstance(v, list) else []
+
+
+def _restock_due(r, now):
+    """True when it's time to remind staff about this restock (its day, at its time or 8:00 am)."""
+    try:
+        at = datetime.strptime(r["day"] + " " + (r.get("time") or "08:00"), "%Y-%m-%d %H:%M").replace(tzinfo=TZ)
+    except ValueError:
+        return False
+    return not r.get("done") and not r.get("reminded") and now >= at
+
+
+def check_restock_reminders():
+    """Push-remind staff about restocks that are due. Runs every minute in the background."""
+    now = datetime.now(TZ)
+    todo = []
+    with _write_lock, DB() as db:
+        rs = _restocks(db)
+        changed = False
+        for r in rs:
+            if _restock_due(r, now):
+                r["reminded"] = True
+                changed = True
+                todo.append(dict(r))
+        if changed:
+            put_setting(db, "restocks", json.dumps(rs))
+    for r in todo:
+        who = r.get("who") or ""
+        text = f"Restock trip today at {r.get('store', '').split(' (')[0] or 'the store'}" + (f" ({r['time']})" if r.get("time") else "")
+        if r.get("items"):
+            text += ": " + ", ".join(r["items"][:6])
+        notify_staff("Restock reminder" + (f" for {who}" if who else ""), text, url="/admin", tag="restock-" + str(r.get("id")),
+                     only=[who] if who in STAFF else None)
+    if todo and GH_ON:
+        _dirty.set()
+
+
+def _restock_worker():
+    while True:
+        time.sleep(60)
+        try:
+            check_restock_reminders()
+        except Exception:
+            pass
+
+
+threading.Thread(target=_restock_worker, daemon=True).start()
+
+
+@app.get("/admin/restocks")
+@admin_required
+def admin_restocks():
+    now = datetime.now(TZ)
+    with DB() as db:
+        rs = _restocks(db)
+    for r in rs:
+        r["overdue"] = (not r.get("done")) and r["day"] < now.date().isoformat()
+    rs.sort(key=lambda r: (r.get("done", False), r["day"], r.get("time") or ""))
+    return jsonify(restocks=rs, staff=STAFF, store=STORE)
+
+
+@app.post("/admin/restock/add")
+@admin_required
+def admin_restock_add():
+    day = request.form.get("day", "")
+    if not DAY_RE.match(day):
+        return jsonify(error="Pick the day of the restock."), 400
+    when = request.form.get("time", "").strip()
+    if when and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", when):
+        return jsonify(error="Time must look like 15:30."), 400
+    who = request.form.get("who", "")
+    who = who if who in STAFF else ""
+    repeat = "weekly" if request.form.get("repeat") == "weekly" else ""
+    store = norm(request.form.get("store", ""))[:80] or STORE
+    note = norm(request.form.get("note", ""))[:200]
+    with _write_lock, DB() as db:
+        items = []
+        if request.form.get("use_list") == "1":
+            items = [f"{i['qty']} × {i['name']}" for i in _shop_items(db) if not i.get("done")][:40]
+        extra = norm(request.form.get("items", ""))[:300]
+        if extra:
+            items.append(extra)
+        rs = _restocks(db)
+        rs.append(dict(id=max([r["id"] for r in rs], default=0) + 1, day=day, time=when, who=who, store=store, note=note,
+                       items=items, repeat=repeat, done=False, reminded=False, by=g.staff))
+        put_setting(db, "restocks", json.dumps(rs[-200:]))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/restock/done")
+@admin_required
+def admin_restock_done():
+    try:
+        rid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    done = request.form.get("done") == "1"
+    with _write_lock, DB() as db:
+        rs = _restocks(db)
+        r = next((x for x in rs if x["id"] == rid), None)
+        if not r:
+            abort(404)
+        was = r.get("done")
+        r["done"] = done
+        if done and not was and r.get("repeat") == "weekly":          # schedule the next one a week later
+            nxt = datetime.strptime(r["day"], "%Y-%m-%d").date() + timedelta(days=7)
+            rs.append(dict(r, id=max(x["id"] for x in rs) + 1, day=nxt.isoformat(), done=False, reminded=False))
+        put_setting(db, "restocks", json.dumps(rs))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/restock/delete")
+@admin_required
+def admin_restock_delete():
+    try:
+        rid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    with _write_lock, DB() as db:
+        put_setting(db, "restocks", json.dumps([r for r in _restocks(db) if r["id"] != rid]))
     return jsonify(ok=True)
 
 
