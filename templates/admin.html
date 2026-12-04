@@ -97,7 +97,7 @@
   <div class="card">
     <h2>All orders</h2>
     <p class="muted" style="margin-top:0">Orders you mark fulfilled disappear from this list an hour later.</p>
-    <p class="muted" id="count">{{ today_count }} today ({{ day }}) · refreshes every 10 seconds</p>
+    <p class="muted" id="count">{{ today_count }} pieces today ({{ day }}) · refreshes every 10 seconds</p>
     <table>
       <thead><tr><th>Name</th><th>Candy</th><th>Collect</th><th>Placed</th><th>Status</th><th></th></tr></thead>
       <tbody id="orders"></tbody>
@@ -134,9 +134,9 @@
     </div>
     <div style="overflow-x:auto">
     <table id="saleTable" class="sheet">
-      <thead><tr><th>Date</th><th>Name</th><th>Item</th><th>Color</th><th>Collect</th><th>Price $</th><th>Paid</th><th>Note</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Name</th><th>Item</th><th>Color</th><th>Collect</th><th>Amount</th><th>Total $</th><th>Paid</th><th>Note</th><th></th></tr></thead>
       <tbody id="saleRows"></tbody>
-      <tfoot><tr><th colspan="5" style="text-align:right">Total</th><th id="saleTotal">0.00</th><th colspan="3" class="muted" id="salePaid"></th></tr></tfoot>
+      <tfoot><tr><th colspan="5" style="text-align:right">Total</th><th id="saleQty">0</th><th id="saleTotal">0.00</th><th colspan="3" class="muted" id="salePaid"></th></tr></tfoot>
     </table>
     </div>
   </div>
@@ -309,7 +309,7 @@ function btn(action, fields, label, cls){
   return `<form class="inline" method="post" action="${action}"><input type="hidden" name="csrf" value="${CSRF}">${f}<button class="sm ${cls}">${label}</button></form>`;
 }
 function render(d){
-  document.getElementById('count').textContent = `${d.today_count} today (${d.day}) · refreshes every 10 seconds`;
+  document.getElementById('count').textContent = `${d.today_count} pieces today (${d.day}) · refreshes every 10 seconds`;
   document.getElementById('backup').textContent = d.backup;
   document.getElementById('verify').textContent = d.verify;
   const nNew = d.orders.filter(o => o.status !== 'done').length, tO = document.getElementById('tOrders');
@@ -318,7 +318,7 @@ function render(d){
   document.getElementById('orders').innerHTML = d.orders.map(o => {
     const t = new Date(o.created_at).toLocaleString();
     const next = o.status === 'done' ? 'new' : 'done';
-    return `<tr><td><strong>${esc(o.name)}</strong>${o.phone ? '<br><span class="muted">' + esc(o.phone) + '</span>' : ''}</td><td>${o.qty > 1 ? '<span class="qty">' + o.qty + '×</span> ' : ''}${esc(o.candy)}${o.color ? ' <span class="muted">(' + esc(o.color === 'Any' ? 'any color' : o.color) + ')</span>' : ''}</td><td>${esc(o.pickup || '')}</td><td>${esc(t)}</td>
+    return `<tr><td><strong>${esc(o.name)}</strong>${o.phone ? '<br><span class="muted">' + esc(o.phone) + '</span>' : ''}</td><td><span class="qty">${o.qty}×</span> ${esc(o.candy)}${o.color ? ' <span class="muted">(' + esc(o.color === 'Any' ? 'any color' : o.color) + ')</span>' : ''}</td><td>${esc(o.pickup || '')}</td><td>${esc(t)}</td>
       <td><span class="pill ${o.status}">${o.status === 'done' ? 'fulfilled' : 'new'}</span></td>
       <td style="text-align:right">${btn(`/admin/order/${o.id}/status`, {status: next, ids: o.ids.join(',')}, o.status==='done'?'Undo':'Mark fulfilled', '')}
       ${btn(`/admin/order/${o.id}/delete`, {ids: o.ids.join(',')}, 'Delete', '')}</td></tr>`;
@@ -577,11 +577,12 @@ function drawSales(d){
   saleData = d.rows;
   document.getElementById('saleRows').innerHTML = d.rows.length ? d.rows.map(r => {
     const c = (f, v, cls, type) => `<td class="${cls||''}"><input data-id="${r.id}" data-f="${f}" value="${esc(v)}" ${type ? 'type="' + type + '"' : ''}></td>`;
-    return `<tr>${c('day', r.day, 'd')}${c('name', r.name)}${c('item', r.item)}${c('color', r.color)}${c('pickup', r.pickup)}${c('price', money(r.cents), 'n')}
+    return `<tr>${c('day', r.day, 'd')}${c('name', r.name)}${c('item', r.item)}${c('color', r.color)}${c('pickup', r.pickup)}${c('qty', String(r.qty), 'n')}${c('price', money(r.cents), 'n')}
       <td><input type="checkbox" data-id="${r.id}" data-f="paid" ${r.paid ? 'checked' : ''} style="width:auto;min-width:0"></td>${c('note', r.note)}
       <td><button type="button" class="sm" data-del="${r.id}" title="Delete row">✕</button></td></tr>`;
-  }).join('') : '<tr><td colspan="9" class="muted">No sales for this day yet.</td></tr>';
+  }).join('') : '<tr><td colspan="10" class="muted">No sales for this day yet.</td></tr>';
   document.getElementById('saleTotal').textContent = money(d.total);
+  document.getElementById('saleQty').textContent = d.rows.reduce((n, r) => n + r.qty, 0);
   document.getElementById('salePaid').textContent = 'paid: $' + money(d.paid) + ' · unpaid: $' + money(d.total - d.paid);
   document.getElementById('saleCsv').href = '/admin/sales.csv?day=' + encodeURIComponent(dayKey());
 }
@@ -595,7 +596,7 @@ async function salePost(url, data){
 async function saveCell(el){
   const f = el.dataset.f, v = el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value;
   const row = saleData.find(r => String(r.id) === el.dataset.id);
-  if (row && el.type !== 'checkbox' && ((f === 'price' && v === money(row.cents)) || (f !== 'price' && v === (row[f] ?? '')))) return;
+  if (row && el.type !== 'checkbox' && ((f === 'price' && v === money(row.cents)) || (f === 'qty' && v === String(row.qty)) || (f !== 'price' && v === (row[f] ?? '')))) return;
   const res = await salePost('/admin/sales/update', {id: el.dataset.id, field: f, value: v});
   if (!res.ok) { el.classList.add('bad'); saleMsg(res.body.error || 'Could not save that cell.', true); return; }
   el.classList.remove('bad'); saleMsg('Saved.');
@@ -612,7 +613,7 @@ document.getElementById('saleAdd').addEventListener('click', async () => {
 saleDay.addEventListener('change', () => { saleAll.checked = false; loadSales(); });
 saleAll.addEventListener('change', loadSales);
 document.getElementById('saleCopy').addEventListener('click', async () => {
-  const rows = [['Date','Name','Item','Color','Collect where','Price','Paid','Note'], ...saleData.map(r => [r.day, r.name, r.item, r.color, r.pickup, money(r.cents), r.paid ? 'yes' : 'no', r.note])];
+  const rows = [['Date','Name','Item','Color','Collect where','Amount','Total price','Paid','Note'], ...saleData.map(r => [r.day, r.name, r.item, r.color, r.pickup, r.qty, money(r.cents), r.paid ? 'yes' : 'no', r.note])];
   const tsv = rows.map(r => r.map(x => String(x).replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\n');
   try { await navigator.clipboard.writeText(tsv); saleMsg('Copied. Paste into Google Sheets or Excel.'); }
   catch(e){ saleMsg('Copy blocked by the browser; use Download CSV instead.', true); }

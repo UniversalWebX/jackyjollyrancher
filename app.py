@@ -135,6 +135,7 @@ def init_db():
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS phone TEXT NOT NULL DEFAULT ''")
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS fulfilled_at TEXT NOT NULL DEFAULT ''")
             db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS pickup TEXT NOT NULL DEFAULT ''")
+            db.q("ALTER TABLE orders ADD COLUMN IF NOT EXISTS qty INTEGER NOT NULL DEFAULT 1")
         else:
             cols = [r[1] for r in db.q("PRAGMA table_info(orders)").fetchall()]
             if "candy" not in cols:
@@ -147,6 +148,8 @@ def init_db():
                 db.q("ALTER TABLE orders ADD COLUMN fulfilled_at TEXT NOT NULL DEFAULT ''")
             if "pickup" not in cols:
                 db.q("ALTER TABLE orders ADD COLUMN pickup TEXT NOT NULL DEFAULT ''")
+            if "qty" not in cols:
+                db.q("ALTER TABLE orders ADD COLUMN qty INTEGER NOT NULL DEFAULT 1")
         # orders already marked fulfilled before this feature: start their one-hour timer now
         db.q("UPDATE orders SET fulfilled_at=? WHERE status='done' AND fulfilled_at=''",
              (datetime.now(TZ).isoformat(timespec="seconds"),))
@@ -187,7 +190,12 @@ def init_db():
             pickup TEXT NOT NULL DEFAULT '',
             cents INTEGER NOT NULL DEFAULT 0,
             paid INTEGER NOT NULL DEFAULT 0,
-            note TEXT NOT NULL DEFAULT '')""")
+            note TEXT NOT NULL DEFAULT '',
+            qty INTEGER NOT NULL DEFAULT 1)""")
+        if USE_PG:
+            db.q("ALTER TABLE sales ADD COLUMN IF NOT EXISTS qty INTEGER NOT NULL DEFAULT 1")
+        elif "qty" not in [r[1] for r in db.q("PRAGMA table_info(sales)").fetchall()]:
+            db.q("ALTER TABLE sales ADD COLUMN qty INTEGER NOT NULL DEFAULT 1")
         db.q("CREATE INDEX IF NOT EXISTS idx_sales_day ON sales(day)")
         # staff-only chat (recipient 'all' = group chat, otherwise a staff name) and the activity log
         db.q(f"""CREATE TABLE IF NOT EXISTS staff_msgs (
@@ -204,7 +212,40 @@ def init_db():
             detail TEXT NOT NULL DEFAULT '')""")
 
 
+def merge_pieces(db):
+    """Older versions saved one order row (and one sales row) per piece. Fold pieces that were ordered together into one
+    row with a quantity. Safe to run any time: it only merges rows that are identical apart from their id."""
+    groups = {}
+    for r in db.q("SELECT id, name, name_key, candy, color, phone, day, created_at, status, fulfilled_at, pickup, qty "
+                  "FROM orders ORDER BY id").fetchall():
+        groups.setdefault(tuple(r[1:11]), []).append((r[0], r[11]))
+    for ids in groups.values():
+        if len(ids) < 2:
+            continue
+        keep = ids[0][0]
+        db.q("UPDATE orders SET qty=? WHERE id=?", (sum(q for _, q in ids), keep))
+        for oid, _ in ids[1:]:
+            srows = db.q("SELECT cents, qty FROM sales WHERE order_id=?", (oid,)).fetchall()
+            if srows:
+                kept = db.q("SELECT id FROM sales WHERE order_id=? ORDER BY id LIMIT 1", (keep,)).fetchone()
+                if kept:
+                    db.q("UPDATE sales SET cents=cents+?, qty=qty+? WHERE id=?",
+                         (sum(c for c, _ in srows), sum(q for _, q in srows), kept[0]))
+                    db.q("DELETE FROM sales WHERE order_id=?", (oid,))
+                else:                                     # keep has no sales row yet: adopt this one
+                    first = db.q("SELECT MIN(id) FROM sales WHERE order_id=?", (oid,)).fetchone()[0]
+                    db.q("UPDATE sales SET order_id=? WHERE id=?", (keep, first))
+                    extra = db.q("SELECT cents, qty FROM sales WHERE order_id=?", (oid,)).fetchall()
+                    if extra:
+                        db.q("UPDATE sales SET cents=cents+?, qty=qty+? WHERE id=?",
+                             (sum(c for c, _ in extra), sum(q for _, q in extra), first))
+                        db.q("DELETE FROM sales WHERE order_id=?", (oid,))
+            db.q("DELETE FROM orders WHERE id=?", (oid,))
+
+
 init_db()
+with DB() as _mdb:
+    merge_pieces(_mdb)
 
 
 # ---------- GitHub backup (survives restarts / free-plan sleep / expired databases) ----------
@@ -278,12 +319,12 @@ def snapshot():
         return {
             "version": 2,
             "orders": [list(r) for r in db.q(
-                "SELECT id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at, pickup FROM orders ORDER BY id").fetchall()],
+                "SELECT id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at, pickup, qty FROM orders ORDER BY id").fetchall()],
             "allowances": [list(r) for r in db.q(
                 "SELECT name_key, display_name, daily_limit FROM allowances ORDER BY name_key").fetchall()],
             "settings": [list(r) for r in db.q("SELECT key, value FROM settings ORDER BY key").fetchall()],
             "sales": [list(r) for r in db.q(
-                "SELECT id, order_id, day, name, item, color, pickup, cents, paid, note FROM sales ORDER BY id").fetchall()],
+                "SELECT id, order_id, day, name, item, color, pickup, cents, paid, note, qty FROM sales ORDER BY id").fetchall()],
             "staff_msgs": [list(r) for r in db.q(
                 "SELECT id, sender, recipient, body, created_at FROM staff_msgs ORDER BY id").fetchall()],
             "logs": [list(r) for r in db.q("SELECT id, at, staff, action, detail FROM logs ORDER BY id").fetchall()],
@@ -299,12 +340,12 @@ def snapshot():
 def _valid(data):
     try:
         return (isinstance(data, dict)
-                and all(len(r) in (7, 8, 10, 11) for r in data.get("orders", []))
+                and all(len(r) in (7, 8, 10, 11, 12) for r in data.get("orders", []))
                 and all(len(r) == 4 for r in data.get("accounts", []))
                 and all(len(r) == 3 for r in data.get("allowances", []))
                 and all(len(r) == 2 for r in data.get("settings", []))
                 and all(len(r) == 6 for r in data.get("messages", []))
-                and all(len(r) == 10 for r in data.get("sales", []))
+                and all(len(r) in (10, 11) for r in data.get("sales", []))
                 and all(len(r) == 5 for r in data.get("staff_msgs", []))
                 and all(len(r) == 5 for r in data.get("logs", []))
                 and all(len(r) == 4 for r in data.get("push_subs", []))
@@ -321,13 +362,16 @@ def replace_all(data):
             db.q(f"DELETE FROM {t}")
         for r in data.get("orders", []):
             r = list(r) + [""] * (11 - len(r))     # older backup files lack the color/phone/fulfilled_at/pickup columns
-            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at, pickup) VALUES (?,?,?,?,?,?,?,?,?,?,?)", r)
+            if len(r) < 12:
+                r.append(1)                        # ...and the quantity column
+            db.q("INSERT INTO orders (id, name, name_key, candy, day, created_at, status, color, phone, fulfilled_at, pickup, qty) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", r)
         for r in data.get("accounts", []):
             db.q("INSERT INTO accounts (phone, name, name_key, created_at) VALUES (?,?,?,?)", r)
         for r in data.get("messages", []):
             db.q("INSERT INTO messages (id, phone, sender, body, created_at, seen) VALUES (?,?,?,?,?,?)", r)
         for r in data.get("sales", []):
-            db.q("INSERT INTO sales (id, order_id, day, name, item, color, pickup, cents, paid, note) VALUES (?,?,?,?,?,?,?,?,?,?)", r)
+            r = list(r) + ([1] if len(r) == 10 else [])
+            db.q("INSERT INTO sales (id, order_id, day, name, item, color, pickup, cents, paid, note, qty) VALUES (?,?,?,?,?,?,?,?,?,?,?)", r)
         for r in data.get("staff_msgs", []):
             db.q("INSERT INTO staff_msgs (id, sender, recipient, body, created_at) VALUES (?,?,?,?,?)", r)
         for r in data.get("logs", []):
@@ -340,6 +384,7 @@ def replace_all(data):
             db.q("INSERT INTO allowances (name_key, display_name, daily_limit) VALUES (?,?,?)", r)
         for r in data.get("settings", []):
             db.q("INSERT INTO settings (key, value) VALUES (?,?)", r)
+        merge_pieces(db)                           # backups from before quantities were stored have one row per piece
         if USE_PG:
             db.q("SELECT setval(pg_get_serial_sequence('orders','id'), COALESCE((SELECT MAX(id) FROM orders),0)+1, false)")
             db.q("SELECT setval(pg_get_serial_sequence('messages','id'), COALESCE((SELECT MAX(id) FROM messages),0)+1, false)")
@@ -1263,13 +1308,12 @@ def order():
             total += cents * qty
             label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
             labels.append(f"{qty} × {label}" if (qty > 1 or len(lines) > 1) else label)
-            # one order row (and one sales row) per piece; the staff list groups them back by timestamp
-            for _ in range(qty):
-                db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup) VALUES (?,?,?,?,?,?,?,?)",
-                     (name, key_of(name), candy, color, phone, day, stamp, pickup))
-                oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
-                db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
-                     (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
+            # one order row and one sales row per line, with the quantity stored on it
+            db.q("INSERT INTO orders (name, name_key, candy, color, phone, day, created_at, pickup, qty) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (name, key_of(name), candy, color, phone, day, stamp, pickup, qty))
+            oid = db.q("SELECT MAX(id) FROM orders").fetchone()[0]
+            db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents, qty) VALUES (?,?,?,?,?,?,?,?)",
+                 (oid, day, name, candy, "" if color == "Any" else color, pickup, cents * qty, qty))
     summary = ", ".join(labels)
     log_event("(customer)", "Order placed", f"{name}: {summary}, ${total / 100:.2f}")
     notify_staff("New order", f"{name}: {summary}" + (f" · {pickup}" if pickup else ""), tag="order")
@@ -1336,9 +1380,9 @@ def _group_orders(rows):
         g_ = groups.get(key)
         if g_:
             g_["ids"].append(r[0])
-            g_["qty"] += 1
+            g_["qty"] += r[10]
         else:
-            groups[key] = dict(id=r[0], ids=[r[0]], qty=1, name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5],
+            groups[key] = dict(id=r[0], ids=[r[0]], qty=r[10], name=r[1], created_at=r[2], status=r[3], day=r[4], candy=r[5],
                                color=r[6], phone=fmt_phone(r[7]), fulfilled_at=r[8], pickup=r[9])
     return list(groups.values())
 
@@ -1355,21 +1399,21 @@ def _ids_arg(oid):
 def load_admin_data():
     day = today()
     with DB() as db:
-        rows = db.q("SELECT id, name, created_at, status, day, candy, color, phone, fulfilled_at, pickup "
+        rows = db.q("SELECT id, name, created_at, status, day, candy, color, phone, fulfilled_at, pickup, qty "
                     "FROM orders ORDER BY id DESC LIMIT 500").fetchall()
         allow = db.q("""SELECT a.name_key, a.display_name, a.daily_limit,
-                        (SELECT COUNT(*) FROM orders o WHERE o.day=? AND
+                        (SELECT COALESCE(SUM(o.qty), 0) FROM orders o WHERE o.day=? AND
                            (o.phone=a.name_key OR (o.phone='' AND o.name_key=a.name_key)))
                         FROM allowances a ORDER BY a.display_name""", (day,)).fetchall()
         accts = db.q("""SELECT c.phone, c.name, c.created_at,
-                        (SELECT COUNT(*) FROM orders o WHERE o.phone=c.phone AND o.day=?)
+                        (SELECT COALESCE(SUM(o.qty), 0) FROM orders o WHERE o.phone=c.phone AND o.day=?)
                         FROM accounts c ORDER BY c.created_at DESC LIMIT 500""", (day,)).fetchall()
         dl = default_limit(db)
         out, blocks, cout = out_of_stock(db), blocklist(db), candies_out(db)
         menu = get_menu(db)
         roster_n, has_pdf = len(roster_list(db)), bool(get_setting(db, "schedule_pdf"))
         blocked_accts = {r[0] for r in accts if is_blocked(db, r[0], r[1])}
-        today_count = db.q("SELECT COUNT(*) FROM orders WHERE day=?", (day,)).fetchone()[0]
+        today_count = db.q("SELECT COALESCE(SUM(qty), 0) FROM orders WHERE day=?", (day,)).fetchone()[0]
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
         "backup": backup_text(), "roster_n": roster_n, "has_pdf": has_pdf,
@@ -1559,25 +1603,25 @@ def _money_cents(text):
 
 def sync_sales(db, day):
     """Make sure every order of that day has a sale row (older orders, or orders from before this feature)."""
-    rows = db.q("""SELECT o.id, o.name, o.candy, o.color, o.pickup FROM orders o
+    rows = db.q("""SELECT o.id, o.name, o.candy, o.color, o.pickup, o.qty FROM orders o
                    WHERE o.day=? AND NOT EXISTS (SELECT 1 FROM sales s WHERE s.order_id=o.id) ORDER BY o.id""", (day,)).fetchall()
     if not rows:
         return
     prices = dict(get_menu(db))
-    for oid, name, candy, color, pickup in rows:
+    for oid, name, candy, color, pickup, qty in rows:
         if candy in prices and candy != DEFAULT_CANDY:
             cents = prices[candy] or 0
         elif candy == DEFAULT_CANDY:
             cents = 10 if color in ("", "Any") else 25
         else:
             cents = 300
-        db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents) VALUES (?,?,?,?,?,?,?)",
-             (oid, day, name, candy, "" if color == "Any" else color, pickup, cents))
+        db.q("INSERT INTO sales (order_id, day, name, item, color, pickup, cents, qty) VALUES (?,?,?,?,?,?,?,?)",
+             (oid, day, name, candy, "" if color == "Any" else color, pickup, cents * qty, qty))
 
 
 def _sales_rows(db, day):
-    return [dict(id=r[0], day=r[1], name=r[2], item=r[3], color=r[4], pickup=r[5], cents=r[6], paid=bool(r[7]), note=r[8])
-            for r in db.q("SELECT id, day, name, item, color, pickup, cents, paid, note FROM sales "
+    return [dict(id=r[0], day=r[1], name=r[2], item=r[3], color=r[4], pickup=r[5], cents=r[6], paid=bool(r[7]), note=r[8], qty=r[9])
+            for r in db.q("SELECT id, day, name, item, color, pickup, cents, paid, note, qty FROM sales "
                           + ("" if day == "all" else "WHERE day=? ") + "ORDER BY day, id", (() if day == "all" else (day,))).fetchall()]
 
 
@@ -1612,8 +1656,12 @@ def admin_sales_update():
     elif field == "price":
         arg = _money_cents(val)
         if arg is None:
-            return jsonify(error="Enter a price like 1.50 (between 0 and $1000)."), 400
+            return jsonify(error="Enter the total price for the row, like 1.50 (between 0 and $1000)."), 400
         col = "cents"
+    elif field == "qty":
+        if not val.strip().isdigit() or not 1 <= int(val) <= 9999:
+            return jsonify(error="Amount must be a whole number from 1 to 9999."), 400
+        col, arg = "qty", int(val)
     elif field == "paid":
         col, arg = "paid", 1 if val == "1" else 0
     elif field == "day":
@@ -1664,13 +1712,13 @@ def admin_sales_csv():
         rows = _sales_rows(db, day)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Date", "Name", "Item", "Color", "Collect where", "Price", "Paid", "Note"])
+    w.writerow(["Date", "Name", "Item", "Color", "Collect where", "Amount", "Total price", "Paid", "Note"])
     for r in rows:
         w.writerow([r["day"], _csv_cell(r["name"]), _csv_cell(r["item"]), _csv_cell(r["color"]), _csv_cell(r["pickup"]),
-                    f"{r['cents'] / 100:.2f}", "yes" if r["paid"] else "no", _csv_cell(r["note"])])
+                    r["qty"], f"{r['cents'] / 100:.2f}", "yes" if r["paid"] else "no", _csv_cell(r["note"])])
     w.writerow([])
-    w.writerow(["Total", "", "", "", "", f"{sum(r['cents'] for r in rows) / 100:.2f}", "", ""])
-    w.writerow(["Paid", "", "", "", "", f"{sum(r['cents'] for r in rows if r['paid']) / 100:.2f}", "", ""])
+    w.writerow(["Total", "", "", "", "", sum(r["qty"] for r in rows), f"{sum(r['cents'] for r in rows) / 100:.2f}", "", ""])
+    w.writerow(["Paid", "", "", "", "", "", f"{sum(r['cents'] for r in rows if r['paid']) / 100:.2f}", "", ""])
     resp = Response("\ufeff" + buf.getvalue(), mimetype="text/csv; charset=utf-8")
     resp.headers["Content-Disposition"] = f'attachment; filename="jolly-sales-{day}.csv"'
     return resp
@@ -1786,11 +1834,11 @@ def admin_sales_xlsx():
     for c in ws[1]:
         c.font = Font(bold=True)
     led = wb.create_sheet("Orders log")
-    led.append(["Date", "Name", "Item", "Color", "Collect where", "Price", "Paid", "Note"])
+    led.append(["Date", "Name", "Item", "Color", "Collect where", "Amount", "Total price", "Paid", "Note"])
     for r in rows:
         led.append([r["day"], _csv_cell(r["name"]), _csv_cell(r["item"]), _csv_cell(r["color"]), _csv_cell(r["pickup"]),
-                    r["cents"] / 100, "yes" if r["paid"] else "no", _csv_cell(r["note"])])
-        led.cell(led.max_row, 6).number_format = '"$"#,##0.00'
+                    r["qty"], r["cents"] / 100, "yes" if r["paid"] else "no", _csv_cell(r["note"])])
+        led.cell(led.max_row, 7).number_format = '"$"#,##0.00'
     for c in led[1]:
         c.font = Font(bold=True)
     buf = io.BytesIO()
@@ -2080,25 +2128,25 @@ def admin_stats():
     end = datetime.now(TZ).date()
     start = end - timedelta(days=n - 1)
     with DB() as db:
-        sales = db.q("SELECT day, item, color, cents, paid, name FROM sales").fetchall()
+        sales = db.q("SELECT day, item, color, cents, paid, name, qty FROM sales").fetchall()
         stamps = db.q("SELECT created_at, day FROM orders").fetchall()
     daily = {(start + timedelta(days=i)).isoformat(): [0, 0] for i in range(n)}
     items, colors, people = {}, {}, {}
     total = paid = pieces = 0
     all_days = {}
-    for day, item, color, cents, is_paid, name in sales:
+    for day, item, color, cents, is_paid, name, qty in sales:
         total += cents
         paid += cents if is_paid else 0
-        pieces += 1
+        pieces += qty
         all_days[day] = all_days.get(day, 0) + cents
         if day in daily:
             daily[day][0] += cents
-            daily[day][1] += 1
+            daily[day][1] += qty
         if start.isoformat() <= day <= end.isoformat():
-            it = items.setdefault(item or "(blank)", [0, 0]); it[0] += 1; it[1] += cents
+            it = items.setdefault(item or "(blank)", [0, 0]); it[0] += qty; it[1] += cents
             if item == DEFAULT_CANDY:
-                co = colors.setdefault(color or "Any", [0, 0]); co[0] += 1; co[1] += cents
-            pe = people.setdefault(name or "(blank)", [0, 0]); pe[0] += 1; pe[1] += cents
+                co = colors.setdefault(color or "Any", [0, 0]); co[0] += qty; co[1] += cents
+            pe = people.setdefault(name or "(blank)", [0, 0]); pe[0] += qty; pe[1] += cents
     hours = [0] * 24
     for created, day in stamps:
         if start.isoformat() <= (day or "") <= end.isoformat():
