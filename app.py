@@ -748,6 +748,7 @@ def log_event(staff, action, detail=""):
 
 
 LOG_LABELS = {
+    "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
     "/admin/order/": "Order changed", "/admin/stock": "Stock changed", "/admin/menu/add": "Menu item added/updated",
     "/admin/menu/remove": "Menu item removed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
     "/admin/block": "Blocked someone", "/admin/unblock": "Unblocked someone", "/admin/account/add": "Account added",
@@ -2181,6 +2182,234 @@ def admin_stats():
                  range_total=sum(v[0] for v in daily.values())),
         daily=[dict(day=d, cents=v[0], pieces=v[1]) for d, v in daily.items()],
         items=srt(items)[:12], colors=srt(colors), people=srt(people)[:8], hours=hours, weekdays=wd)
+
+
+# ---------- profits tracker + shopping list ----------
+STORE = "Dollarama - Park Royal (2002 Park Royal S, West Vancouver)"
+# Starting costs. Prices are Dollarama shelf prices reported by Narcity's Dollarama price articles (not specific to the Park Royal
+# store, and they can be out of date), so check them when you shop and edit them in the Profits tab. "per_pack" is how many of OUR
+# sold units one pack gives; those numbers are estimates. Items with no known price are left out until someone enters one.
+DEFAULT_COSTS = {
+    "Jolly Rancher": dict(pack_cents=150, per_pack=36, note="198 g bag, $1.50 at Dollarama. About 36 candies per bag (estimate)."),
+    "Rockets": dict(pack_cents=150, per_pack=5, note="135 g bag, $1.50 at Dollarama. 5 rolls per bag is an estimate."),
+    "Skor bar": dict(pack_cents=99, per_pack=1, note="39 g pack, $0.99 at Dollarama."),
+    "Chocolate toonies": dict(pack_cents=125, per_pack=1, note="42 g pack, $1.25 at Dollarama."),
+    "Sour Patch Kids (handful)": dict(pack_cents=250, per_pack=10, note="150 g bag, $2.50 at Dollarama. About 10 handfuls is an estimate."),
+    "Maynards Fuzzy Peach (handful)": dict(pack_cents=250, per_pack=10, note="154 g bag, $2.50 at Dollarama. About 10 handfuls is an estimate."),
+}
+
+
+def _json_setting(db, key, default):
+    try:
+        v = json.loads(get_setting(db, key, "") or "null")
+    except ValueError:
+        v = None
+    return default if v is None else v
+
+
+def get_costs(db):
+    v = _json_setting(db, "costs", None)
+    return v if isinstance(v, dict) else {k: dict(x, store=STORE) for k, x in DEFAULT_COSTS.items()}
+
+
+def unit_cost(costs, item):
+    """Cost in cents of ONE sold unit of this item, or None if we don't know it."""
+    c = costs.get(item)
+    if not c or not c.get("pack_cents") or not c.get("per_pack"):
+        return None
+    return c["pack_cents"] / c["per_pack"]
+
+
+@app.get("/admin/profits")
+@admin_required
+def admin_profits():
+    try:
+        n = max(7, min(365, int(request.args.get("days", "30"))))
+    except ValueError:
+        n = 30
+    end = datetime.now(TZ).date()
+    start = end - timedelta(days=n - 1)
+    with DB() as db:
+        costs = get_costs(db)
+        menu_items = [m for m, _ in get_menu(db)]
+        expenses = _json_setting(db, "expenses", [])
+        rows = db.q("SELECT day, item, cents, qty FROM sales WHERE day>=? AND day<=?", (start.isoformat(), end.isoformat())).fetchall()
+    daily = {(start + timedelta(days=i)).isoformat(): [0, 0.0] for i in range(n)}      # revenue, estimated cost
+    items, unknown = {}, set()
+    rev = cogs = 0
+    for day, item, cents, qty in rows:
+        u = unit_cost(costs, item)
+        cost = (u * qty) if u is not None else 0.0
+        if u is None:
+            unknown.add(item or "(blank)")
+        it = items.setdefault(item or "(blank)", dict(pieces=0, revenue=0, cost=0.0, known=u is not None))
+        it["pieces"] += qty; it["revenue"] += cents; it["cost"] += cost
+        rev += cents; cogs += cost
+        daily[day][0] += cents; daily[day][1] += cost
+    spent = sum(e["cents"] for e in expenses if start.isoformat() <= e.get("day", "") <= end.isoformat())
+    return jsonify(
+        days=n, store=STORE,
+        kpi=dict(revenue=rev, cost=round(cogs), profit=round(rev - cogs), margin=round((rev - cogs) / rev * 100) if rev else 0,
+                 spent=spent, cash_profit=rev - spent),
+        daily=[dict(day=d, revenue=v[0], profit=round(v[0] - v[1])) for d, v in daily.items()],
+        items=sorted([dict(item=k, pieces=v["pieces"], revenue=v["revenue"], cost=round(v["cost"]), profit=round(v["revenue"] - v["cost"]),
+                           known=v["known"]) for k, v in items.items()], key=lambda x: -x["profit"]),
+        unknown=sorted(unknown),
+        costs=[dict(item=m, pack_cents=(costs.get(m) or {}).get("pack_cents", 0), per_pack=(costs.get(m) or {}).get("per_pack", 0),
+                    note=(costs.get(m) or {}).get("note", ""), unit=round(unit_cost(costs, m) or 0, 1)) for m in menu_items],
+        expenses=sorted(expenses, key=lambda e: -e["id"])[:100])
+
+
+@app.post("/admin/costs/save")
+@admin_required
+def admin_costs_save():
+    item = request.form.get("item", "")
+    with _write_lock, DB() as db:
+        if item not in [m for m, _ in get_menu(db)]:
+            abort(404)
+        costs = get_costs(db)
+        c = dict(costs.get(item) or {})
+        field, val = request.form.get("field", ""), request.form.get("value", "").strip()
+        if field == "pack":
+            v = _money_cents(val)
+            if v is None:
+                return jsonify(error="Enter what one pack costs, like 1.50."), 400
+            c["pack_cents"] = v
+        elif field == "per_pack":
+            if not val.isdigit() or not 1 <= int(val) <= 5000:
+                return jsonify(error="Enter how many sold units one pack gives (a whole number)."), 400
+            c["per_pack"] = int(val)
+        elif field == "note":
+            c["note"] = norm(val)[:200]
+        else:
+            abort(400)
+        c.setdefault("per_pack", 1); c.setdefault("pack_cents", 0)
+        costs[item] = c
+        put_setting(db, "costs", json.dumps(costs))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/expenses/add")
+@admin_required
+def admin_expenses_add():
+    desc, cents = norm(request.form.get("desc", ""))[:80], _money_cents(request.form.get("amount", ""))
+    day = request.form.get("day", "")
+    day = day if DAY_RE.match(day) else today()
+    if not desc or not cents:
+        return jsonify(error="Enter what you bought and how much it cost."), 400
+    with _write_lock, DB() as db:
+        ex = _json_setting(db, "expenses", [])
+        ex.append(dict(id=max([e["id"] for e in ex], default=0) + 1, day=day, desc=desc, cents=cents, by=g.staff))
+        put_setting(db, "expenses", json.dumps(ex[-1000:]))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/expenses/delete")
+@admin_required
+def admin_expenses_delete():
+    try:
+        eid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    with _write_lock, DB() as db:
+        ex = [e for e in _json_setting(db, "expenses", []) if e["id"] != eid]
+        put_setting(db, "expenses", json.dumps(ex))
+    return jsonify(ok=True)
+
+
+def _shop_items(db):
+    v = _json_setting(db, "shopping", [])
+    return v if isinstance(v, list) else []
+
+
+@app.get("/admin/shopping")
+@admin_required
+def admin_shopping():
+    cutoff = (datetime.now(TZ).date() - timedelta(days=6)).isoformat()
+    with DB() as db:
+        items = _shop_items(db)
+        costs = get_costs(db)
+        sold = dict(db.q("SELECT item, SUM(qty) FROM sales WHERE day>=? GROUP BY item", (cutoff,)).fetchall())
+        names = [m for m, _ in get_menu(db)]
+        out_now = candies_out(db)
+    queued = {i["name"].casefold() for i in items if not i.get("done")}
+    sugg = []
+    for m in names:
+        c = costs.get(m) or {}
+        n = sold.get(m, 0) or 0
+        if c.get("per_pack") and (n > 0 or m in out_now) and m.casefold() not in queued:
+            packs = max(1, -(-n // c["per_pack"])) if n else 1
+            sugg.append(dict(name=m, qty=packs, est=c.get("pack_cents", 0) * packs, sold=n, out=m in out_now,
+                             why=("out of stock" if m in out_now else "") + (", " if m in out_now and n else "") + (f"sold {n} in the last 7 days" if n else "")))
+    sugg.sort(key=lambda x: (not x["out"], -x["sold"]))
+    return jsonify(items=items, suggestions=sugg[:10], menu=names, store=STORE,
+                   est_total=sum(i.get("est_cents", 0) * i.get("qty", 1) for i in items if not i.get("done")))
+
+
+@app.post("/admin/shopping/add")
+@admin_required
+def admin_shopping_add():
+    name = norm(request.form.get("name", ""))[:60]
+    try:
+        qty = max(1, min(999, int(request.form.get("qty", "1") or "1")))
+    except ValueError:
+        qty = 1
+    est = _money_cents(request.form.get("est", "") or "0")
+    if not name or est is None:
+        return jsonify(error="Enter what to buy (and a price like 1.50 if you know it)."), 400
+    store = norm(request.form.get("store", ""))[:80] or STORE
+    with _write_lock, DB() as db:
+        items = _shop_items(db)
+        items.append(dict(id=max([i["id"] for i in items], default=0) + 1, name=name, qty=qty, store=store, est_cents=est,
+                          done=False, by=g.staff, at=datetime.now(TZ).isoformat(timespec="seconds")))
+        put_setting(db, "shopping", json.dumps(items[-300:]))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/shopping/done")
+@admin_required
+def admin_shopping_done():
+    """Mark an item bought (or un-bought). If you say what you paid, it is also saved as an expense for the profit tracker."""
+    try:
+        iid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    done = request.form.get("done") == "1"
+    paid_raw = request.form.get("paid", "").strip()
+    paid = _money_cents(paid_raw) if paid_raw else None
+    if paid_raw and paid is None:
+        return jsonify(error="Enter what you paid, like 3.50."), 400
+    with _write_lock, DB() as db:
+        items = _shop_items(db)
+        it = next((i for i in items if i["id"] == iid), None)
+        if not it:
+            abort(404)
+        it["done"] = done
+        it["bought_by"] = g.staff if done else ""
+        put_setting(db, "shopping", json.dumps(items))
+        if done and paid:
+            ex = _json_setting(db, "expenses", [])
+            ex.append(dict(id=max([e["id"] for e in ex], default=0) + 1, day=today(), desc=f"{it['qty']} × {it['name']} ({it['store'].split(' (')[0]})",
+                           cents=paid, by=g.staff))
+            put_setting(db, "expenses", json.dumps(ex[-1000:]))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/shopping/delete")
+@admin_required
+def admin_shopping_delete():
+    with _write_lock, DB() as db:
+        items = _shop_items(db)
+        if request.form.get("id") == "done":
+            items = [i for i in items if not i.get("done")]
+        else:
+            try:
+                iid = int(request.form.get("id", ""))
+            except ValueError:
+                abort(400)
+            items = [i for i in items if i["id"] != iid]
+        put_setting(db, "shopping", json.dumps(items))
+    return jsonify(ok=True)
 
 
 @app.post("/admin/order/<int:oid>/status")
