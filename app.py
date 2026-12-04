@@ -1198,6 +1198,7 @@ def order():
     if not acct:
         return render_template("index.html", signin_error="Please create an account or sign in first."), 401
     pickup = norm(request.form.get("pickup", ""))
+    pickup_at = request.form.get("pickup_at", "").strip()
     # lines: either a cart (JSON list from the page) or the single item in the form
     raw_lines = None
     if request.form.get("cart"):
@@ -1212,7 +1213,7 @@ def order():
         raw_lines = [dict(candy=request.form.get("candy", DEFAULT_CANDY), color=request.form.get("color", "Any"),
                           other=request.form.get("other", ""), qty=request.form.get("qty", "1"))]
     first = raw_lines[0]
-    ctx = dict(other=norm(str(first.get("other", ""))), pickup=pickup)
+    ctx = dict(other=norm(str(first.get("other", ""))), pickup=pickup, pickup_at=pickup_at)
     with DB() as db:
         prices = dict(get_menu(db))
     lines = []                                       # (candy, color, other?, qty, base cents)
@@ -1240,6 +1241,17 @@ def order():
         return render_template("index.html", error="Please say where to collect your candy (lunch, a break, or a class with Jacky).", **ctx), 400
     if len(pickup) > 80:
         return render_template("index.html", error="Where to collect is too long (max 80 characters).", **ctx), 400
+    if pickup_at:
+        try:
+            when = datetime.strptime(pickup_at, "%Y-%m-%dT%H:%M").replace(tzinfo=TZ)
+        except ValueError:
+            return render_template("index.html", error="That pickup date and time doesn't look right. Please pick it again.", **ctx), 400
+        now_ = datetime.now(TZ)
+        if when < now_ - timedelta(minutes=10):
+            return render_template("index.html", error="That pickup time has already passed. Pick a time from now on.", **ctx), 400
+        if when > now_ + timedelta(days=60):
+            return render_template("index.html", error="Pick a pickup date within the next 60 days.", **ctx), 400
+        pickup = f"{when.strftime('%a %b')} {when.day} at {when.strftime('%I:%M %p').lstrip('0')} - {pickup}"
     if rate_limited("order", 15, 60):
         return render_template("index.html", error="Slow down a little and try again in a minute.", **ctx), 429
 
