@@ -759,7 +759,7 @@ def log_event(staff, action, detail=""):
 
 
 LOG_LABELS = {
-    "/admin/restock": "Restock schedule", "/admin/restocking": "Restocking label changed", "/admin/coupon": "Coupon changed", "/admin/payouts": "Payout split changed", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
+    "/admin/restock": "Restock schedule", "/admin/restocking": "Restocking label changed", "/admin/suggestion": "Suggestion handled", "/admin/coupon": "Coupon changed", "/admin/payouts": "Payout split changed", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
     "/admin/order/": "Order changed", "/admin/stock": "Stock changed", "/admin/menu/add": "Menu item added/updated",
     "/admin/menu/remove": "Menu item removed", "/admin/photo": "Item photo changed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
     "/admin/block": "Blocked someone", "/admin/unblock": "Unblocked someone", "/admin/account/add": "Account added",
@@ -831,7 +831,8 @@ def inject_common():
         with DB() as db:
             photos = {k: len(v) for k, v in get_photos(db).items()}
     lb = leaderboard() if request.endpoint in ("index", "order", "signin") else []
-    return {"leaderboard": lb, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
+    pop = popular_items() if request.endpoint in ("index", "order", "signin") else []
+    return {"leaderboard": lb, "popular": pop, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
 
@@ -2447,6 +2448,92 @@ def leaderboard():
         out.append(dict(name=short, cents=int(cents or 0), pieces=int(qty or 0)))
     _lb_cache.update(t=time.time(), rows=out)
     return out
+
+
+# ---------- suggestion box + popular items ----------
+_pop_cache = {"t": 0, "rows": []}
+
+
+def popular_items():
+    """Best-selling menu items in the last 30 days (for 'You might also like' in the cart)."""
+    if time.time() - _pop_cache["t"] < 60:
+        return _pop_cache["rows"]
+    since = (datetime.now(TZ).date() - timedelta(days=30)).isoformat()
+    with DB() as db:
+        names = {n for n, _ in get_menu(db)}
+        rows = db.q("SELECT item, SUM(qty) FROM sales WHERE day>=? AND item<>'' GROUP BY item ORDER BY SUM(qty) DESC LIMIT 12", (since,)).fetchall()
+    out = [r[0] for r in rows if r[0] in names][:6]
+    _pop_cache.update(t=time.time(), rows=out)
+    return out
+
+
+def get_suggestions(db):
+    v = _json_setting(db, "suggestions", [])
+    return [s for s in v if isinstance(s, dict) and s.get("id")] if isinstance(v, list) else []
+
+
+@app.post("/suggest")
+def suggest():
+    check_csrf()
+    acct = current_account()
+    if not acct:
+        return jsonify(error="Sign in first so we know who the suggestion is from."), 403
+    text = norm(request.form.get("text", ""))
+    kind = request.form.get("kind", "candy")
+    kind = kind if kind in ("candy", "site", "other") else "other"
+    if len(text) < 3:
+        return jsonify(error="Write your suggestion first."), 400
+    if len(text) > 300:
+        return jsonify(error="Too long (max 300 characters)."), 400
+    if rate_limited("suggest", 5, 86400, key=acct["phone"]):
+        return jsonify(error="That's 5 suggestions today. Try again tomorrow."), 429
+    with _write_lock, DB() as db:
+        if is_blocked(db, acct["phone"], acct["name"]):
+            return jsonify(error=BLOCKED_MSG), 403
+        items = get_suggestions(db)
+        nid = max([s["id"] for s in items], default=0) + 1
+        items.append(dict(id=nid, name=acct["name"], text=text, kind=kind, at=datetime.now(TZ).isoformat(timespec="seconds"), done=False))
+        put_setting(db, "suggestions", json.dumps(items[-300:]))
+    notify_staff("New suggestion", f"{acct['name']}: {text}", tag="suggestion")
+    return jsonify(ok=True)
+
+
+@app.get("/admin/suggestions")
+@admin_required
+def admin_suggestions():
+    with DB() as db:
+        items = get_suggestions(db)
+    items.sort(key=lambda s: (s.get("done", False), s.get("at", "")), reverse=False)
+    open_ = [s for s in items if not s.get("done")]
+    return jsonify(suggestions=sorted(open_, key=lambda s: s["at"], reverse=True) + sorted([s for s in items if s.get("done")], key=lambda s: s["at"], reverse=True), open=len(open_))
+
+
+@app.post("/admin/suggestion/done")
+@admin_required
+def admin_suggestion_done():
+    try:
+        sid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    with _write_lock, DB() as db:
+        items = get_suggestions(db)
+        for s in items:
+            if s["id"] == sid:
+                s["done"] = request.form.get("done") == "1"
+        put_setting(db, "suggestions", json.dumps(items))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/suggestion/delete")
+@admin_required
+def admin_suggestion_delete():
+    try:
+        sid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    with _write_lock, DB() as db:
+        put_setting(db, "suggestions", json.dumps([s for s in get_suggestions(db) if s["id"] != sid]))
+    return jsonify(ok=True)
 
 
 # ---------- payouts: who gets what share of the profit ----------

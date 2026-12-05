@@ -100,6 +100,7 @@
     <button type="button" data-tab="orders">Orders <span id="tOrders" class="pill new" style="display:none"></span></button>
     <div class="grp">Customers</div>
     <button type="button" data-tab="chat">Students chat <span id="tChat" class="pill new" style="display:none"></span></button>
+    <button type="button" data-tab="suggestions">Suggestions <span id="tSugg" class="pill new" style="display:none"></span></button>
     <button type="button" data-tab="people">People</button>
     <div class="grp">Money</div>
     <button type="button" data-tab="sales">Sales</button>
@@ -276,6 +277,13 @@
       <span id="exMsg" class="muted"></span>
     </div>
     <table><thead><tr><th>Date</th><th>What</th><th>Who</th><th>$</th><th></th></tr></thead><tbody id="exRows"></tbody></table>
+  </div>
+  </section>
+
+  <section data-tab="suggestions" hidden>
+  <div class="card"><h2>Customer suggestions</h2>
+    <p class="muted" style="margin-top:0">Sent from the Suggestions page on the shop. Mark them done or delete them.</p>
+    <div id="sgList"></div>
   </div>
   </section>
 
@@ -865,6 +873,25 @@ document.addEventListener('click', async e => {
   location.reload();
 });
 
+// ---- suggestions ----
+const SG_KIND = {candy: 'Candy to add', site: 'Website', other: 'Other'};
+async function loadSuggestions(){
+  try {
+    const d = await getJSON('/admin/suggestions');
+    const b = document.getElementById('tSugg'); b.textContent = d.open; b.style.display = d.open ? '' : 'none';
+    document.getElementById('sgList').innerHTML = d.suggestions.length ? d.suggestions.map(s =>
+      `<div style="padding:10px 0;border-top:1px solid var(--line);${s.done ? 'opacity:.55' : ''}"><div class="row" style="justify-content:space-between;gap:8px"><div><strong>${esc(s.name)}</strong> <span class="pill ${s.done ? 'done' : 'new'}">${esc(SG_KIND[s.kind] || 'Other')}</span> <span class="muted">${esc(new Date(s.at).toLocaleString())}</span></div>
+      <div class="row" style="gap:6px"><button type="button" class="sm" data-sgdone="${s.id}" data-d="${s.done ? '0' : '1'}">${s.done ? 'Reopen' : 'Done'}</button><button type="button" class="sm" data-sgdel="${s.id}">Delete</button></div></div>
+      <div style="margin-top:4px;white-space:pre-wrap">${esc(s.text)}</div></div>`).join('') : '<p class="muted">No suggestions yet.</p>';
+  } catch(e){}
+}
+document.getElementById('sgList').addEventListener('click', async e => {
+  const t = e.target;
+  if (t.dataset.sgdone) { await salePost('/admin/suggestion/done', {id: t.dataset.sgdone, done: t.dataset.d}); loadSuggestions(); }
+  else if (t.dataset.sgdel && confirm('Delete this suggestion?')) { await salePost('/admin/suggestion/delete', {id: t.dataset.sgdel}); loadSuggestions(); }
+});
+setInterval(() => { if (!document.hidden) fetch('/admin/suggestions', {credentials: 'same-origin'}).then(r => r.json()).then(d => { const b = document.getElementById('tSugg'); b.textContent = d.open; b.style.display = d.open ? '' : 'none'; }).catch(() => {}); }, 30000);
+
 // ---- coupons ----
 async function loadCoupons(){
   try {
@@ -924,7 +951,7 @@ document.getElementById('poAdd').addEventListener('click', () => { poData.people
 document.getElementById('poRows').addEventListener('click', e => { const i = e.target.dataset.podel; if (i === undefined) return; poData.people = poRead().map(p => ({...p, share: 0, owed: 0})); poData.people.splice(+i, 1); poDraw(); });
 
 // ---- tabs ----
-const TITLES = {overview: 'Overview', orders: 'Orders', chat: 'Students chat', people: 'People', sales: 'Sales', stats: 'Stats', profits: 'Profits', coupons: 'Coupons', payouts: 'Payouts', shopping: 'Shopping & restocks', menu: 'Menu & stock', team: 'Staff chat', logs: 'Activity log', settings: 'Settings'};
+const TITLES = {overview: 'Overview', orders: 'Orders', chat: 'Students chat', people: 'People', sales: 'Sales', stats: 'Stats', profits: 'Profits', coupons: 'Coupons', suggestions: 'Suggestions', payouts: 'Payouts', shopping: 'Shopping & restocks', menu: 'Menu & stock', team: 'Staff chat', logs: 'Activity log', settings: 'Settings'};
 function showTab(t){
   if (!TITLES[t]) t = 'overview';
   document.body.classList.remove('nav-open');
@@ -937,6 +964,7 @@ function showTab(t){
   if (t === 'stats') loadStats();
   if (t === 'profits') loadProfits();
   if (t === 'coupons') loadCoupons();
+  if (t === 'suggestions') loadSuggestions();
   if (t === 'payouts') loadPayouts();
   if (t === 'shopping') { loadShop(); loadRestocks(); }
   if (t === 'logs') loadLogs();
