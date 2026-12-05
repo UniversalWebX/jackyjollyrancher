@@ -111,13 +111,13 @@ class DB:
         if USE_PG:
             self.conn = psycopg.connect(DATABASE_URL, autocommit=False)
         else:
-            # Wait up to 30s for a competing writer instead of failing with "database is locked";
-            # WAL lets page loads read while an order or backup is being written.
+            # Wait up to 30s for a competing writer instead of failing with "database is locked".
+            # Plain rollback journal (not WAL): WAL needs shared-memory files that Render's disk can't
+            # always provide, which showed up as "disk I/O error". DELETE also converts a DB left in WAL mode.
             self.conn = sqlite3.connect(SQLITE_PATH, timeout=30)
             self.conn.execute("PRAGMA busy_timeout=30000")
             try:
-                self.conn.execute("PRAGMA journal_mode=WAL")
-                self.conn.execute("PRAGMA synchronous=NORMAL")
+                self.conn.execute("PRAGMA journal_mode=DELETE")
             except sqlite3.Error:
                 pass
 
