@@ -282,11 +282,11 @@
   <section data-tab="coupons" hidden>
   <div class="card">
     <h2>Create a coupon</h2>
-    <p class="muted" style="margin-top:0">Customers type the code in their cart. The discount comes off the order total (after any bulk charge) and the sale is recorded at the discounted price.</p>
+    <p class="muted" style="margin-top:0">Customers type the code in their cart, and each account can use a coupon once. The discount comes off the order total (after any bulk charge) and the sale is recorded at the discounted price.</p>
     <div class="row" style="gap:8px">
       <input type="text" id="cpCode" placeholder="CODE (e.g. FRIDAY10)" maxlength="20" style="flex:1 1 160px;text-transform:uppercase">
       <select id="cpKind" style="padding:10px;border:1px solid var(--field-line);border-radius:12px;background:var(--field);color:var(--ink)"><option value="pct">% off</option><option value="cents">$ off</option></select>
-      <input type="text" id="cpValue" placeholder="Amount" maxlength="7" style="flex:0 1 100px">
+      <input type="text" id="cpValue" placeholder="Amount (% or $, in 5&cent; steps)" maxlength="7" style="flex:0 1 100px">
       <input type="text" id="cpMax" placeholder="Max uses (blank = unlimited)" maxlength="6" style="flex:1 1 190px">
       <input type="date" id="cpExp" title="Expires (optional)" style="flex:0 1 150px">
       <button type="button" class="primary" id="cpAdd">Create</button>
@@ -302,7 +302,7 @@
   <section data-tab="payouts" hidden>
   <div class="card">
     <h2>Profit split</h2>
-    <p class="muted" style="margin-top:0">Who gets what share of the money. Amounts are worked out automatically from your sales. Change names or percentages any time, add or remove people, and note what you've already paid out.</p>
+    <p class="muted" style="margin-top:0">Who gets what share of the money. Amounts are worked out automatically from your sales. Change names or percentages any time, add or remove people, and note what you've already paid out. Everything is rounded to the nearest 5&cent; so it can be paid in coins.</p>
     <div class="row" style="gap:8px;margin-bottom:10px"><label class="muted" style="font-weight:600">Split this:</label>
       <select id="poBasis" style="padding:8px 10px;border:1px solid var(--field-line);border-radius:12px;background:var(--field);color:var(--ink)"><option value="profit">Estimated profit (sales minus candy cost)</option><option value="cash">Cash profit (sales minus money spent)</option></select></div>
     <div id="poKpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:12px"></div>
@@ -368,7 +368,7 @@
 
   <div class="card">
     <h2>Candy &amp; color stock</h2>
-    <p class="muted" style="margin-top:0">Mark a candy or a Jolly Rancher color out of stock and customers see it greyed out and can't order it.</p>
+    <p class="muted" style="margin-top:0">Mark a candy or a Jolly Rancher color out of stock and customers see it greyed out and can't order it. "Show as restocking" adds a "Restocking" label (with the date you pick, or "soon") under it on the shop. It clears when you mark the item back in stock.</p>
     <strong>Candy</strong>
     <div id="candyStock" class="row" style="margin:6px 0 14px"></div>
     <strong>Jolly Rancher colors</strong>
@@ -476,10 +476,14 @@
 <script>
 const CSRF = {{ csrf_token()|tojson }};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function btn(action, fields, label, cls){
+function btn(action, fields, label, cls, ask){
   const f = Object.entries(fields).map(([k,v])=>`<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
-  return `<form class="inline" method="post" action="${action}"><input type="hidden" name="csrf" value="${CSRF}">${f}<button class="sm ${cls}">${label}</button></form>`;
+  return `<form class="inline" method="post" action="${action}"${ask ? ` onsubmit="return confirm('${ask}')"` : ''}><input type="hidden" name="csrf" value="${CSRF}">${f}<button class="sm ${cls}">${label}</button></form>`;
 }
+
+const rsCtl = (key, s) => `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;width:100%">
+  ${s.restock ? `<span class="pill new">Restocking${s.restock.eta ? ' \u2013 ' + esc(s.restock.eta) : ' soon'}</span><button type="button" class="sm" data-rsoff="${esc(key)}">Clear</button>`
+  : `<input type="date" data-rseta="${esc(key)}" title="Back on (optional)" style="width:160px;margin:0;padding:4px 8px;border:1px solid var(--field-line);border-radius:10px;background:var(--field);color:var(--ink)"><button type="button" class="sm" data-rson="${esc(key)}">Show as restocking</button>`}</div>`;
 function render(d){
   window.__d = d;
   document.getElementById('count').textContent = `${d.today_count} pieces today (${d.day}) · refreshes every 10 seconds`;
@@ -493,7 +497,7 @@ function render(d){
     return `<tr><td><strong>${esc(o.name)}</strong>${o.phone ? '<br><span class="muted">' + esc(o.phone) + '</span>' : ''}</td><td><span class="qty">${o.qty}×</span> ${esc(o.candy)}${o.color ? ' <span class="muted">(' + esc(o.color === 'Any' ? 'any color' : o.color) + ')</span>' : ''}</td><td>${esc(o.pickup || '')}</td><td>${esc(t)}</td>
       <td><span class="pill ${o.status}">${o.status === 'done' ? 'fulfilled' : 'new'}</span></td>
       <td style="text-align:right">${btn(`/admin/order/${o.id}/status`, {status: next, ids: o.ids.join(',')}, o.status==='done'?'Undo':'Mark fulfilled', '')}
-      ${btn(`/admin/order/${o.id}/delete`, {ids: o.ids.join(',')}, 'Delete', '')}</td></tr>`;
+      ${btn(`/admin/order/${o.id}/delete`, {ids: o.ids.join(',')}, 'Delete', '', 'Delete this order? This cannot be undone.')}</td></tr>`;
   }).join('');
   document.getElementById('rosterN') && (document.getElementById('rosterN').textContent = d.roster_n);
   document.getElementById('menuRows').innerHTML = d.menu.map(m =>
@@ -501,13 +505,13 @@ function render(d){
      <td>${m.photo ? '<img src="/photo?n=' + encodeURIComponent(m.name) + '&t=' + Date.now() + '" alt="" style="width:38px;height:38px;object-fit:cover;border-radius:8px;vertical-align:middle;background:#fff"> ' : (m.builtin ? '<img src="/static/products/' + m.builtin + '.webp" alt="" style="width:38px;height:38px;object-fit:contain;border-radius:8px;vertical-align:middle;background:#fff"> ' : '')}<button type="button" class="sm" data-photo="${esc(m.name)}">${m.photo ? 'Change photo' : 'Add photo'}</button>${m.photo ? ' <button type="button" class="sm" data-photodel="' + esc(m.name) + '">Remove photo</button>' : ''}</td>
      <td style="text-align:right">${m.cents == null ? '' : btn('/admin/menu/remove', {name: m.name}, 'Remove', '')}</td></tr>`).join('');
   document.getElementById('candyStock').innerHTML = d.candy_stock.map(s =>
-    `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.candy)}</strong>
+    `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.candy)}</strong>
      <span class="pill ${s.out ? 'new' : 'done'}">${s.out ? 'OUT OF STOCK' : 'in stock'}</span>
-     ${btn('/admin/stock', {candy: s.candy, out: s.out ? '0' : '1'}, s.out ? 'Back in stock' : 'Mark out of stock', '')}</div>`).join('');
+     ${btn('/admin/stock', {candy: s.candy, out: s.out ? '0' : '1'}, s.out ? 'Back in stock' : 'Mark out of stock', '')}${rsCtl(s.candy, s)}</div>`).join('');
   document.getElementById('stock').innerHTML = d.stock.map(s =>
-    `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.color)}</strong>
+    `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.color)}</strong>
      <span class="pill ${s.out ? 'new' : 'done'}">${s.out ? 'OUT OF STOCK' : 'in stock'}</span>
-     ${btn('/admin/stock', {color: s.color, out: s.out ? '0' : '1'}, s.out ? 'Back in stock' : 'Mark out of stock', '')}</div>`).join('');
+     ${btn('/admin/stock', {color: s.color, out: s.out ? '0' : '1'}, s.out ? 'Back in stock' : 'Mark out of stock', '')}${rsCtl(s.color, s)}</div>`).join('');
   document.getElementById('blocks').innerHTML = d.blocks.length ? d.blocks.map(b =>
     `<tr><td><strong>${esc(b.label)}</strong></td><td>${esc(b.type)}</td><td style="text-align:right">${btn('/admin/unblock', {i: b.i}, 'Unblock', '')}</td></tr>`
   ).join('') : '<tr><td colspan="3" class="muted">Nobody is blocked.</td></tr>';
@@ -851,6 +855,16 @@ setInterval(() => { if (!document.hidden) loadRestocks(); }, 15000);
   });
 })();
 
+// ---- restocking labels ----
+document.addEventListener('click', async e => {
+  const t = e.target, on = t.dataset && t.dataset.rson, off = t.dataset && t.dataset.rsoff;
+  if (!on && !off) return;
+  const key = on || off, eta = on ? (t.parentElement.querySelector('[data-rseta]').value || '') : '';
+  const r = await salePost('/admin/restocking', {key, on: on ? '1' : '0', eta});
+  if (!r.ok) { alert(r.body.error || 'Could not save.'); return; }
+  location.reload();
+});
+
 // ---- coupons ----
 async function loadCoupons(){
   try {
@@ -946,7 +960,7 @@ async function loadOverview(){
   const open = d.orders.filter(o => o.status !== 'done');
   document.getElementById('ovOrders').innerHTML = open.length ? open.slice(0, 6).map(o =>
     `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;padding:8px 0;border-top:1px solid var(--line)"><div><strong>${esc(o.name)}</strong> <span class="qty">${o.qty}\u00d7</span> ${esc(o.candy)}${o.color && o.color !== 'Any' ? ' <span class="muted">(' + esc(o.color) + ')</span>' : ''}<div class="muted">${esc(o.pickup || '')}</div></div>
-     ${btn('/admin/order/' + o.id + '/status', {status: 'done', ids: o.ids.join(',')}, 'Fulfilled', 'primary')}</div>`).join('') + (open.length > 6 ? '<p class="muted" style="margin:8px 0 0">+ ' + (open.length - 6) + ' more in Orders</p>' : '')
+     <div class="row" style="flex-wrap:nowrap;gap:6px">${btn('/admin/order/' + o.id + '/status', {status: 'done', ids: o.ids.join(',')}, 'Fulfilled', 'primary')}${btn('/admin/order/' + o.id + '/delete', {ids: o.ids.join(',')}, 'Delete', '', 'Delete this order? This cannot be undone.')}</div></div>`).join('') + (open.length > 6 ? '<p class="muted" style="margin:8px 0 0">+ ' + (open.length - 6) + ' more in Orders</p>' : '')
     : '<p class="muted">Nothing waiting. All caught up.</p>';
   const out = (d.candy_stock || []).filter(s => s.out).map(s => s.candy).concat((d.stock || []).filter(s => s.out).map(s => s.color + ' Jolly Rancher'));
   document.getElementById('ovStock').innerHTML = out.length ? out.map(n => '<span class="pill new" style="margin:2px 4px 2px 0">' + esc(n) + '</span>').join('') : '<p class="muted">Everything is in stock.</p>';

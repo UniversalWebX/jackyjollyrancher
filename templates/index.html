@@ -107,6 +107,10 @@
   .lb .rk{font-weight:800;width:1.6em;height:1.6em;border-radius:50%;display:grid;place-items:center;background:#ffe14d;color:#241a4d;font-size:.85rem;flex:none}
   .lb li:nth-child(2) .rk{background:#d5dbe3}.lb li:nth-child(3) .rk{background:#e8b98a}
   .lb .who{font-weight:700;line-height:1.2}.lb .muted{font-size:.8rem}
+  .rs{font-size:.8rem;font-weight:700;color:#8a5a00;background:#fff3cd;border-radius:8px;padding:2px 8px;margin:-2px 0 6px;display:inline-block}
+  html[data-theme=dark] .rs{background:#4a3a0f;color:#ffe08a}
+  .hours{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.9rem;margin:0 0 12px;color:var(--muted)}
+  .hours .dot{width:10px;height:10px;border-radius:50%;background:#9aa4b2;flex:none}.hours.open .dot{background:#1f9d55}.hours b{color:var(--ink)}
   .hero .art{cursor:pointer;position:relative}.hero.snapped{justify-content:flex-start}.hero .art.gone{display:none}
   .cpn{display:flex;gap:6px;margin-top:10px}.cpn input{margin:0;flex:1;min-width:0;text-transform:uppercase}
   .cpmsg{font-size:.84rem;margin:4px 0 0}.cpmsg.bad{color:#c62828}.cpmsg.good{color:#1b7a3d}
@@ -139,6 +143,7 @@
 
   <!-- HOME -->
   <section class="view" id="v-home">
+    <p class="hours" id="hoursBar"><span class="dot"></span><span><b>Open {{ hours_text }}</b>, Monday to Friday</span><span id="hoursNow"></span></p>
     <div class="hero">
       <div><span class="tag">Jacky's candy shop</span><h1>Fresh Jolly Ranchers, delivered to you at school</h1><p>Any color for just 10&cent;. Pick your favourite colour for 25&cent;. Add to your cart, check out, and collect from Jacky at lunch or a break.</p><button type="button" class="go" data-cat="all">Shop all candy</button></div>
       <div class="art" id="heroArt"></div>
@@ -251,7 +256,7 @@
   </section>
 </main>
 
-<footer class="ft">Jacky's Jolly Ranchers &middot; collect at school &middot; we don't take card, pay when you pick up
+<footer class="ft">Jacky's Jolly Ranchers &middot; open {{ hours_text }} &middot; collect at school &middot; we don't take card, pay when you pick up
   <div style="margin-top:8px"><a href="/terms">Terms of Service</a> &middot; <a href="/privacy">Privacy Policy</a> &middot; <a href="#chat">Support chat</a></div>
   <div class="tools"><button type="button" id="qrBtn">QR code</button> <button type="button" id="copyBtn">Copy link</button></div>
 </footer>
@@ -283,7 +288,7 @@
 {% endif %}
 
 <script>
-const PHOTOS = {{ photos|tojson }}, BUILTIN = {{ builtin|tojson }}, MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }};
+const PHOTOS = {{ photos|tojson }}, BUILTIN = {{ builtin|tojson }}, MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }}, RESTOCK = {{ restocking|tojson }}, OPEN_AT = {{ open_at|tojson }}, CLOSE_AT = {{ close_at|tojson }}, SHOP_TZ = {{ tz_name|tojson }}, HOURS = {{ hours_text|tojson }};
 const TIERS = {{ bulk_tiers|tojson }}, MAXQ = {{ max_qty }}, DEFAULT_CANDY = 'Jolly Rancher';
 const HEX = {Blue:'#2b7de9', Red:'#e5262b', Green:'#2fb344', Purple:'#8b4fd8', Pink:'#f472b6'};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -379,17 +384,19 @@ function err(t) { document.getElementById('errText').textContent = t; document.g
 let coupon = null;
 try { coupon = JSON.parse(sessionStorage.getItem('jrCoupon') || 'null'); } catch (e) {}
 function setCpMsg(t, good) { const m = document.getElementById('cpMsg'); m.textContent = t || ''; m.className = 'cpmsg ' + (t ? (good ? 'good' : 'bad') : ''); }
+const r5 = c => Math.floor(c / 5 + 0.5) * 5;   // prices come in 5-cent steps so they can be paid in coins
+function lineTot(l, pct) { return r5(baseOf(l) * l.qty * (100 + pct) / 100); }
 function drawCart() {
   const n = pieces(), pct = pctFor(n);
   document.getElementById('cartN').textContent = n;
-  const base = cart.reduce((s, l) => s + baseOf(l) * l.qty, 0), total = cart.reduce((s, l) => s + Math.round(baseOf(l) * (100 + pct) / 100) * l.qty, 0);
+  const base = cart.reduce((s, l) => s + baseOf(l) * l.qty, 0), total = cart.reduce((s, l) => s + lineTot(l, pct), 0);
   const lines = document.getElementById('cartLines'), empty = document.getElementById('cartEmpty');
   empty.style.display = cart.length ? 'none' : ''; document.querySelector('#v-cart h1').style.display = cart.length ? '' : 'none';
   lines.innerHTML = cart.map((l, i) => `<div class="line"><div class="im">${l.other ? art('star') : pic(l.candy, kindOf(l.candy), l.color)}</div>
     <div><div class="nm">${esc(labelOf(l))}</div><div class="muted">${money(baseOf(l))} each${pct ? ' + ' + pct + '% bulk' : ''}</div>
     <div class="acts"><select class="q" data-i="${i}" aria-label="Quantity">${Array.from({length: MAXQ}, (_, k) => `<option${k + 1 === l.qty ? ' selected' : ''}>${k + 1}</option>`).join('')}</select><a data-rm="${i}">Delete</a></div></div>
-    <div class="pr">${usd(Math.round(baseOf(l) * (100 + pct) / 100) * l.qty)}</div></div>`).join('');
-  const disc = coupon && total ? (coupon.kind === 'pct' ? Math.round(total * coupon.value / 100) : Math.min(coupon.value, total)) : 0;
+    <div class="pr">${usd(lineTot(l, pct))}</div></div>`).join('');
+  const disc = coupon && total ? Math.min(r5(coupon.kind === 'pct' ? total * coupon.value / 100 : coupon.value), total) : 0;
   document.getElementById('subtotal').innerHTML = 'Subtotal (' + n + ' item' + (n === 1 ? '' : 's') + '): <b>' + usd(total - disc) + '</b>';
   document.getElementById('sumCoupon').innerHTML = disc ? '<span>Coupon ' + esc(coupon.code) + ' (' + esc(coupon.label) + ')</span><span>-' + usd(disc) + '</span>' : '';
   const cf = document.getElementById('couponField'); if (cf) cf.value = coupon ? coupon.code : '';
@@ -431,6 +438,12 @@ function colorSw(sel) { return COLORS.map(c => { const gone = OUT_COLORS.include
 const price = {key: 'any', stock: false, sort: ''};
 const baseCents = (name, cents) => name === DEFAULT_CANDY ? 10 : (cents || 0);
 const PRICE_SETS = [['any', 'Any price', () => true], ['lt50', 'Under 50\u00a2', c => c < 50], ['mid', '50\u00a2 to $1.50', c => c >= 50 && c <= 150], ['hi', 'Over $1.50', c => c > 150]];
+function restockTxt(key) {
+  const r = RESTOCK[key]; if (!r) return '';
+  const d = r.eta ? new Date(r.eta + 'T12:00:00') : null, today = new Date(); today.setHours(0, 0, 0, 0);
+  if (d && d >= today) return 'Restocking \u2013 back ' + d.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'});
+  return 'Restocking soon';
+}
 function isGone(name) { const jr = name === DEFAULT_CANDY; return OUT_ITEMS.includes(name) || (jr && COLORS.filter(c => c !== 'Any').every(c => OUT_COLORS.includes(c))); }
 function drawFilters() {
   document.getElementById('fCats').innerHTML = cats.map(c => { const n = MENU.filter(m => c === 'All' || catOf(m[0]) === c).length; return `<a data-cat="${c}" class="${c === cat && !term ? 'on' : ''}">${c} <span class="muted">(${n})</span></a>`; }).join('');
@@ -451,6 +464,7 @@ function drawGrid() {
       <div class="price">${jr ? '10&cent;<small> any colour &middot; 25&cent; chosen colour</small>' : money(cents || 0)}</div>
       ${jr ? '<div class="sw">' + colorSw(state.color) + '</div>' : ''}
       <div class="stock ${gone ? 'out' : ''}">${gone ? 'Out of stock' : 'In stock'}</div>
+      ${(() => { const keys = jr ? [name].concat(COLORS.filter(c => c !== 'Any')) : [name]; const parts = keys.filter(k => RESTOCK[k]).map(k => (k === name ? '' : k + ': ') + restockTxt(k)); return parts.length ? '<div class="rs">' + parts.map(esc).join(' &middot; ') + '</div>' : ''; })()}
       <div class="qrow"><select class="q" aria-label="Quantity">${Array.from({length: MAXQ}, (_, k) => `<option>${k + 1}</option>`).join('')}</select><button type="button" class="abtn" data-add ${gone ? 'disabled' : ''}>Add to Cart</button></div></div>`;
   });
   if (cat === 'All' && price.key === 'any' && !price.stock && !price.sort && (!term || 'custom candy request'.includes(term) || term.includes('custom'))) { n++; html += `<div class="prod" data-custom><div class="img">${art('star')}</div><div class="t">Any other candy (we'll get it)</div><div class="price">$3.00<small> each</small></div><input class="cust" type="text" maxlength="40" placeholder="Type the candy you want" aria-label="Custom candy"><div class="stock">Special request</div><div class="qrow"><select class="q" aria-label="Quantity">${Array.from({length: MAXQ}, (_, k) => `<option>${k + 1}</option>`).join('')}</select><button type="button" class="abtn" data-add>Add to Cart</button></div></div>`; }
@@ -477,6 +491,20 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-cat]
 document.getElementById('q').addEventListener('input', e => { term = e.target.value.trim().toLowerCase(); if (term) cat = 'All'; go('home'); drawCats(); drawGrid(); });
 document.getElementById('heroArt').innerHTML = pic('Jolly Rancher', 'jr', 'Any');
 document.getElementById('emptyArt').innerHTML = pic('Jolly Rancher', 'jr', 'Any');
+
+// ---------- business hours ----------
+function drawHours() {
+  try {
+    const p = new Intl.DateTimeFormat('en-CA', {timeZone: SHOP_TZ, weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false}).formatToParts(new Date());
+    const g = k => (p.find(x => x.type === k) || {}).value || '';
+    const mins = (+g('hour') % 24) * 60 + +g('minute'), wd = g('weekday');
+    const tm = s => +s.slice(0, 2) * 60 + +s.slice(3), weekday = !['Sat', 'Sun'].includes(wd);
+    const open = weekday && mins >= tm(OPEN_AT) && mins < tm(CLOSE_AT);
+    document.getElementById('hoursBar').classList.toggle('open', open);
+    document.getElementById('hoursNow').textContent = open ? '\u2013 open now' : '\u2013 closed right now. You can still order and Jacky will see it when we open.';
+  } catch (e) {}
+}
+drawHours(); setInterval(drawHours, 60000);
 
 // ---------- views ----------
 function go(v) { if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v); show(v); }
