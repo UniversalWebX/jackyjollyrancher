@@ -111,7 +111,7 @@
   html[data-theme=dark] .rs{background:#4a3a0f;color:#ffe08a}
   .hours{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.9rem;margin:0 0 12px;color:var(--muted)}
   .hours .dot{width:10px;height:10px;border-radius:50%;background:#9aa4b2;flex:none}.hours.open .dot{background:#1f9d55}.hours b{color:var(--ink)}
-  .hero .art{cursor:pointer;position:relative}.hero.snapped{justify-content:flex-start}.hero .art.gone{display:none}
+  .hero{cursor:pointer}
   .also{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}.alsoi{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:8px}.alsoi .im{width:52px;height:52px;flex:none;display:grid;place-items:center;background:var(--photo-bg,#f3f0fb);border-radius:10px;overflow:hidden}.alsoi .im img,.alsoi .im svg{width:100%;height:100%;object-fit:contain}.alsoi .nm{font-weight:700;font-size:.9rem;line-height:1.2}.alsoi button{margin-left:auto}
   .cpn{display:flex;gap:6px;margin-top:10px}.cpn input{margin:0;flex:1;min-width:0;text-transform:uppercase}
   .cpmsg{font-size:.84rem;margin:4px 0 0}.cpmsg.bad{color:#c62828}.cpmsg.good{color:#1b7a3d}
@@ -307,7 +307,7 @@
 {% endif %}
 
 <script>
-const PHOTOS = {{ photos|tojson }}, BUILTIN = {{ builtin|tojson }}, MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }}, RESTOCK = {{ restocking|tojson }}, POPULAR = {{ popular|tojson }}, OPEN_AT = {{ open_at|tojson }}, CLOSE_AT = {{ close_at|tojson }}, SHOP_TZ = {{ tz_name|tojson }}, HOURS = {{ hours_text|tojson }};
+const PHOTOS = {{ photos|tojson }}, BUILTIN = {{ builtin|tojson }}, MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }}, RESTOCK = {{ restocking|tojson }}, POPULAR = {{ popular|tojson }}, STOCK = {{ stock_counts|tojson }}, OPEN_AT = {{ open_at|tojson }}, CLOSE_AT = {{ close_at|tojson }}, SHOP_TZ = {{ tz_name|tojson }}, HOURS = {{ hours_text|tojson }};
 const TIERS = {{ bulk_tiers|tojson }}, MAXQ = {{ max_qty }}, DEFAULT_CANDY = 'Jolly Rancher';
 const HEX = {Blue:'#2b7de9', Red:'#e5262b', Green:'#2fb344', Purple:'#8b4fd8', Pink:'#f472b6'};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -413,7 +413,7 @@ function drawCart() {
   empty.style.display = cart.length ? 'none' : ''; document.querySelector('#v-cart h1').style.display = cart.length ? '' : 'none';
   lines.innerHTML = cart.map((l, i) => `<div class="line"><div class="im">${l.other ? art('star') : pic(l.candy, kindOf(l.candy), l.color)}</div>
     <div><div class="nm">${esc(labelOf(l))}</div><div class="muted">${money(baseOf(l))} each${pct ? ' + ' + pct + '% bulk' : ''}</div>
-    <div class="acts"><select class="q" data-i="${i}" aria-label="Quantity">${Array.from({length: MAXQ}, (_, k) => `<option${k + 1 === l.qty ? ' selected' : ''}>${k + 1}</option>`).join('')}</select><a data-rm="${i}">Delete</a></div></div>
+    <div class="acts"><select class="q" data-i="${i}" aria-label="Quantity">${Array.from({length: Math.max(1, Math.min(MAXQ, STOCK[l.candy] ?? MAXQ))}, (_, k) => `<option${k + 1 === l.qty ? ' selected' : ''}>${k + 1}</option>`).join('')}</select><a data-rm="${i}">Delete</a></div></div>
     <div class="pr">${usd(lineTot(l, pct))}</div></div>`).join('');
   const disc = coupon && total ? Math.min(r5(coupon.kind === 'pct' ? total * coupon.value / 100 : coupon.value), total) : 0;
   document.getElementById('subtotal').innerHTML = 'Subtotal (' + n + ' item' + (n === 1 ? '' : 's') + '): <b>' + usd(total - disc) + '</b>';
@@ -483,9 +483,9 @@ function drawGrid() {
       <div class="t">${esc(name)}</div>
       <div class="price">${jr ? '10&cent;<small> any colour &middot; 25&cent; chosen colour</small>' : money(cents || 0)}</div>
       ${jr ? '<div class="sw">' + colorSw(state.color) + '</div>' : ''}
-      <div class="stock ${gone ? 'out' : ''}">${gone ? 'Out of stock' : 'In stock'}</div>
+      <div class="stock ${gone ? 'out' : ''}">${gone ? 'Out of stock' : (name in STOCK ? (STOCK[name] <= 3 ? 'Only ' + STOCK[name] + ' left' : STOCK[name] + ' in stock') : 'In stock')}</div>
       ${(() => { const keys = jr ? [name].concat(COLORS.filter(c => c !== 'Any')) : [name]; const parts = keys.filter(k => RESTOCK[k]).map(k => (k === name ? '' : k + ': ') + restockTxt(k)); return parts.length ? '<div class="rs">' + parts.map(esc).join(' &middot; ') + '</div>' : ''; })()}
-      <div class="qrow"><select class="q" aria-label="Quantity">${Array.from({length: MAXQ}, (_, k) => `<option>${k + 1}</option>`).join('')}</select><button type="button" class="abtn" data-add ${gone ? 'disabled' : ''}>Add to Cart</button></div></div>`;
+      <div class="qrow"><select class="q" aria-label="Quantity">${Array.from({length: Math.max(1, Math.min(MAXQ, STOCK[name] ?? MAXQ))}, (_, k) => `<option>${k + 1}</option>`).join('')}</select><button type="button" class="abtn" data-add ${gone ? 'disabled' : ''}>Add to Cart</button></div></div>`;
   });
   if (cat === 'All' && price.key === 'any' && !price.stock && !price.sort && (!term || 'custom candy request'.includes(term) || term.includes('custom'))) { n++; html += `<div class="prod" data-custom><div class="img">${art('star')}</div><div class="t">Any other candy (we'll get it)</div><div class="price">$3.00<small> each</small></div><input class="cust" type="text" maxlength="40" placeholder="Type the candy you want" aria-label="Custom candy"><div class="stock">Special request</div><div class="qrow"><select class="q" aria-label="Quantity">${Array.from({length: MAXQ}, (_, k) => `<option>${k + 1}</option>`).join('')}</select><button type="button" class="abtn" data-add>Add to Cart</button></div></div>`; }
   g.innerHTML = html; document.getElementById('noRes').style.display = n ? 'none' : '';
@@ -578,45 +578,55 @@ document.addEventListener('click', e => {
 });
 
 
-// ---------- hero candy: click to snap it to dust ----------
+// ---------- hero banner: click anywhere on it to snap it to dust ----------
 (function () {
-  const art = document.getElementById('heroArt'); if (!art) return;
-  let busy = false;
-  art.addEventListener('click', () => {
-    if (busy || art.classList.contains('gone')) return; busy = true;
-    const img = art.querySelector('img');
-    const finish = () => { art.classList.add('gone'); art.closest('.hero').classList.add('snapped'); };
-    if (!img || !img.complete || !img.naturalWidth || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      art.style.transition = 'opacity .6s'; art.style.opacity = '0'; setTimeout(finish, 650); return;
+  const hero = document.querySelector('.hero'); if (!hero) return;
+  let busy = false, h2c = null;
+  const loadH2C = () => h2c || (h2c = new Promise(res => {
+    if (window.html2canvas) return res(window.html2canvas);
+    const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+    s.onload = () => res(window.html2canvas || null); s.onerror = () => res(null); document.head.appendChild(s);
+  }));
+  if ('requestIdleCallback' in window) requestIdleCallback(loadH2C, {timeout: 4000}); else setTimeout(loadH2C, 2500);
+  const finish = () => { hero.style.display = 'none'; };
+  hero.addEventListener('click', async e => {
+    if (busy || e.target.closest('a,button')) return; busy = true;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { hero.style.transition = 'opacity .6s'; hero.style.opacity = '0'; setTimeout(finish, 650); return; }
+    const rc = hero.getBoundingClientRect(), W = Math.max(1, Math.round(rc.width)), H = Math.max(1, Math.round(rc.height));
+    let src = null;
+    try {
+      const fn = await Promise.race([loadH2C(), new Promise(r => setTimeout(() => r(null), 1500))]);
+      if (fn) src = await fn(hero, {backgroundColor: null, scale: 1, logging: false, useCORS: true});
+    } catch (err) { src = null; }
+    if (!src) {                                   // library missing: dust the banner colour instead
+      src = document.createElement('canvas'); src.width = W; src.height = H;
+      const c = src.getContext('2d'); c.fillStyle = getComputedStyle(hero).backgroundColor || '#3b2a9a';
+      c.beginPath(); (c.roundRect ? c.roundRect(0, 0, W, H, 16) : c.rect(0, 0, W, H)); c.fill();
     }
-    const rc = img.getBoundingClientRect(), W = Math.max(1, Math.round(rc.width)), H = Math.max(1, Math.round(rc.height));
-    const src = document.createElement('canvas'); src.width = W; src.height = H;
-    const sx = src.getContext('2d', {willReadFrequently: true});
-    let data;
-    try { sx.drawImage(img, 0, 0, W, H); data = sx.getImageData(0, 0, W, H).data; } catch (e) { art.style.transition = 'opacity .6s'; art.style.opacity = '0'; setTimeout(finish, 650); return; }
-    const dpr = Math.min(window.devicePixelRatio || 1, 2), pad = 140;
-    const cv = document.createElement('canvas');
+    const sw = src.width, sh = src.height;
+    let data; try { data = src.getContext('2d', {willReadFrequently: true}).getImageData(0, 0, sw, sh).data; } catch (err) { hero.style.transition = 'opacity .6s'; hero.style.opacity = '0'; setTimeout(finish, 650); return; }
+    const k = W / sw, pad = 160, step = Math.max(3, Math.round(Math.sqrt(W * H / 22000))), parts = [];
+    for (let y = 0; y < sh; y += step) for (let x = 0; x < sw; x += step) {
+      const i = (y * sw + x) * 4; if (data[i + 3] < 40) continue;
+      parts.push({x: x * k + pad, y: y * k + pad, c: 'rgb(' + data[i] + ',' + data[i + 1] + ',' + data[i + 2] + ')',
+        d: (x / sw) * 1100 + Math.random() * 500,               // the sweep goes left to right
+        vx: 0.4 + Math.random() * 1.6, vy: -(0.3 + Math.random() * 1.4), s: step * k * (0.8 + Math.random() * 0.7), life: 900 + Math.random() * 700});
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, 2), cv = document.createElement('canvas');
     cv.width = (W + pad * 2) * dpr; cv.height = (H + pad * 2) * dpr;
-    cv.style.cssText = 'position:fixed;pointer-events:none;z-index:50;left:' + (rc.left - pad) + 'px;top:' + (rc.top - pad) + 'px;width:' + (W + pad * 2) + 'px;height:' + (H + pad * 2) + 'px';
+    cv.style.cssText = 'position:absolute;pointer-events:none;z-index:50;left:' + (rc.left + scrollX - pad) + 'px;top:' + (rc.top + scrollY - pad) + 'px;width:' + (W + pad * 2) + 'px;height:' + (H + pad * 2) + 'px';
     document.body.appendChild(cv);
     const cx = cv.getContext('2d'); cx.scale(dpr, dpr);
-    const step = 3, parts = [];
-    for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) {
-      const i = (y * W + x) * 4; if (data[i + 3] < 40) continue;
-      parts.push({x: x + pad, y: y + pad, c: 'rgb(' + data[i] + ',' + data[i + 1] + ',' + data[i + 2] + ')',
-        d: (x / W) * 900 + Math.random() * 500,                 // sweep from left to right
-        vx: 0.4 + Math.random() * 1.6, vy: -(0.3 + Math.random() * 1.4), s: step * (0.7 + Math.random() * 0.8), life: 900 + Math.random() * 700});
-    }
-    img.style.visibility = 'hidden';
+    hero.style.visibility = 'hidden';
     const t0 = performance.now();
     (function frame(now) {
       const t = now - t0; cx.clearRect(0, 0, cv.width, cv.height); let alive = 0;
       for (const p of parts) {
-        const a = t - p.d; if (a < 0) { cx.globalAlpha = 1; cx.fillStyle = p.c; cx.fillRect(p.x, p.y, p.s, p.s); alive++; continue; }
+        const a = t - p.d; cx.fillStyle = p.c;
+        if (a < 0) { cx.globalAlpha = 1; cx.fillRect(p.x, p.y, p.s, p.s); alive++; continue; }
         if (a > p.life) continue; alive++;
-        const k = a / p.life;
-        cx.globalAlpha = 1 - k; cx.fillStyle = p.c;
-        cx.fillRect(p.x + p.vx * a * 0.09 * (1 + k * 2) + Math.sin(a / 140 + p.d) * 3 * k, p.y + p.vy * a * 0.09 * (1 + k) - k * 24, p.s * (1 - k * 0.4), p.s * (1 - k * 0.4));
+        const q = a / p.life; cx.globalAlpha = 1 - q;
+        cx.fillRect(p.x + p.vx * a * 0.09 * (1 + q * 2) + Math.sin(a / 140 + p.d) * 3 * q, p.y + p.vy * a * 0.09 * (1 + q) - q * 24, p.s * (1 - q * 0.4), p.s * (1 - q * 0.4));
       }
       if (alive) requestAnimationFrame(frame); else { cv.remove(); finish(); }
     })(t0);

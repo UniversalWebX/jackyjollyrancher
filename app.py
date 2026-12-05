@@ -111,13 +111,13 @@ class DB:
         if USE_PG:
             self.conn = psycopg.connect(DATABASE_URL, autocommit=False)
         else:
-            # Wait up to 30s for a competing writer instead of failing with "database is locked";
-            # WAL lets page loads read while an order or backup is being written.
+            # Wait up to 30s for a competing writer instead of failing with "database is locked".
+            # Plain rollback journal (not WAL): WAL needs shared-memory files that Render's disk can't
+            # always provide, which showed up as "disk I/O error". DELETE also converts a DB left in WAL mode.
             self.conn = sqlite3.connect(SQLITE_PATH, timeout=30)
             self.conn.execute("PRAGMA busy_timeout=30000")
             try:
-                self.conn.execute("PRAGMA journal_mode=WAL")
-                self.conn.execute("PRAGMA synchronous=NORMAL")
+                self.conn.execute("PRAGMA journal_mode=DELETE")
             except sqlite3.Error:
                 pass
 
@@ -664,9 +664,23 @@ def get_photos(db):
         return {}
 
 
-def candies_out(db):
+def candies_manual_out(db):
+    """Items staff marked out of stock by hand."""
     out = get_setting(db, "out_of_candy").split("|")
     return [n for n, _ in get_menu(db) if n in out]
+
+
+def get_stock_counts(db):
+    """{item: pieces left} for items whose stock is tracked and shown. Never for Jolly Ranchers."""
+    v = _json_setting(db, "stock_counts", {})
+    names = {n for n, _ in get_menu(db)}
+    return {k: int(n) for k, n in v.items() if k in names and k != DEFAULT_CANDY and isinstance(n, (int, float))} if isinstance(v, dict) else {}
+
+
+def candies_out(db):
+    """Out of stock: marked by hand, or a tracked count that has run down to 0."""
+    manual, counts = set(candies_manual_out(db)), get_stock_counts(db)
+    return [n for n, _ in get_menu(db) if n in manual or counts.get(n) == 0]
 
 
 def get_restocking(db):
@@ -759,7 +773,7 @@ def log_event(staff, action, detail=""):
 
 
 LOG_LABELS = {
-    "/admin/restock": "Restock schedule", "/admin/restocking": "Restocking label changed", "/admin/suggestion": "Suggestion handled", "/admin/coupon": "Coupon changed", "/admin/payouts": "Payout split changed", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
+    "/admin/restock": "Restock schedule", "/admin/restocking": "Restocking label changed", "/admin/stockcount": "Stock count changed", "/admin/suggestion": "Suggestion handled", "/admin/coupon": "Coupon changed", "/admin/payouts": "Payout split changed", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
     "/admin/order/": "Order changed", "/admin/stock": "Stock changed", "/admin/menu/add": "Menu item added/updated",
     "/admin/menu/remove": "Menu item removed", "/admin/photo": "Item photo changed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
     "/admin/block": "Blocked someone", "/admin/unblock": "Unblocked someone", "/admin/account/add": "Account added",
@@ -824,15 +838,16 @@ def inject_common():
             out, has_pdf, cout = out_of_stock(db), bool(get_setting(db, "schedule_pdf")), candies_out(db)
             menu = get_menu(db)
             restocking = get_restocking(db)
+            stock_counts = get_stock_counts(db)
     else:
-        out, has_pdf, cout, menu, restocking = [], False, [], MENU, {}
+        out, has_pdf, cout, menu, restocking, stock_counts = [], False, [], MENU, {}, {}
     photos = {}
     if request.endpoint in ("index", "order", "signin"):
         with DB() as db:
             photos = {k: len(v) for k, v in get_photos(db).items()}
     lb = leaderboard() if request.endpoint in ("index", "order", "signin") else []
     pop = popular_items() if request.endpoint in ("index", "order", "signin") else []
-    return {"leaderboard": lb, "popular": pop, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
+    return {"leaderboard": lb, "popular": pop, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "stock_counts": stock_counts, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
 
@@ -1285,6 +1300,14 @@ def order():
                 return render_template("index.html", error=f"Sorry, {color} Jolly Ranchers are out of stock. Pick another color.", **ctx), 409
             if color == "Any" and all(c in out for c in COLORS if c != "Any"):
                 return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
+        counts = get_stock_counts(db)
+        wanted = {}
+        for candy, color, is_other, choice, qty, base in lines:
+            if not is_other and choice in counts:
+                wanted[choice] = wanted.get(choice, 0) + qty
+        for choice, n in wanted.items():
+            if n > counts[choice]:
+                return render_template("index.html", error=f"Sorry, only {counts[choice]} {choice} left. Lower the quantity and try again.", **ctx), 409
         stamp = datetime.now(TZ).isoformat(timespec="seconds")
         line_totals = [round5(base * qty * (100 + pct) / 100) for candy, color, is_other, choice, qty, base in lines]   # after the bulk charge, in 5-cent steps
         subtotal = sum(line_totals)
@@ -1310,6 +1333,10 @@ def order():
                     x["used_by"] = x.get("used_by", []) + [phone]
             save_coupons(db, items)
         total, labels = sum(line_totals), []
+        if wanted:                                   # take what was ordered off the shown stock
+            for choice, n in wanted.items():
+                counts[choice] -= n
+            put_setting(db, "stock_counts", json.dumps(counts))
         for (candy, color, is_other, choice, qty, base), line_cents in zip(lines, line_totals):
             label = candy if not color else f"{candy} ({color if color != 'Any' else 'any color'})"
             labels.append(f"{qty} × {label}" if (qty > 1 or len(lines) > 1) else label)
@@ -1426,12 +1453,13 @@ def load_admin_data():
         roster_n, has_pdf = len(roster_list(db)), bool(get_setting(db, "schedule_pdf"))
         blocked_accts = {r[0] for r in accts if is_blocked(db, r[0], r[1])}
         restocking = get_restocking(db)
+        stock_counts = get_stock_counts(db)
         today_count = db.q("SELECT COALESCE(SUM(qty), 0) FROM orders WHERE day=?", (day,)).fetchone()[0]
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
         "backup": backup_text(), "roster_n": roster_n, "has_pdf": has_pdf,
         "stock": [dict(color=c, out=c in out, restock=restocking.get(c)) for c in COLORS if c != "Any"],
-        "candy_stock": [dict(candy=n, out=n in cout, restock=restocking.get(n)) for n, _ in menu],
+        "candy_stock": [dict(candy=n, out=n in cout, restock=restocking.get(n), count=stock_counts.get(n), trackable=n != DEFAULT_CANDY) for n, _ in menu],
         "menu": [dict(name=n, cents=c, photo=n in photos, builtin=product_img(n)) for n, c in menu],
         "blocks": [dict(i=i, type=b["t"], label=b["label"]) for i, b in enumerate(blocks)],
         "orders": _group_orders([r for r in rows if not _hidden(r[3], r[8])]),
@@ -1576,11 +1604,15 @@ def admin_stock():
             names = [n for n, _ in get_menu(db)]
             if candy not in names:
                 abort(400)
-            cur = set(candies_out(db))
+            cur = set(candies_manual_out(db))
             (cur.add if make_out else cur.discard)(candy)
             put_setting(db, "out_of_candy", "|".join(c for c in names if c in cur))
             if not make_out:
                 _set_restocking(db, candy, None)
+                counts = get_stock_counts(db)
+                if counts.get(candy) == 0:          # back in stock by hand: stop tracking the 0
+                    counts.pop(candy)
+                    put_setting(db, "stock_counts", json.dumps(counts))
         flash(f"{candy} is now {'OUT OF STOCK' if make_out else 'back in stock'}.", "ok")
         return redirect(url_for("admin"))
     if color not in COLORS or color == "Any":
@@ -1603,6 +1635,27 @@ def _set_restocking(db, key, eta):
     else:
         cur[key] = {"eta": eta}
     put_setting(db, "restocking", json.dumps(cur))
+
+
+@app.post("/admin/stockcount")
+@admin_required
+def admin_stockcount():
+    """Show how many are left of an item (not Jolly Ranchers). Empty clears it."""
+    candy, raw = request.form.get("candy", ""), request.form.get("count", "").strip()
+    with _write_lock, DB() as db:
+        if candy == DEFAULT_CANDY or candy not in {n for n, _ in get_menu(db)}:
+            return jsonify(error="Stock can't be shown for that item."), 400
+        counts = get_stock_counts(db)
+        if raw == "":
+            counts.pop(candy, None)
+        else:
+            if not raw.isdigit() or int(raw) > 9999:
+                return jsonify(error="Enter a whole number from 0 to 9999."), 400
+            counts[candy] = int(raw)
+            if int(raw) > 0:
+                _set_restocking(db, candy, None)     # it's here again
+        put_setting(db, "stock_counts", json.dumps(counts))
+    return jsonify(ok=True)
 
 
 @app.post("/admin/restocking")

@@ -389,7 +389,7 @@
 
   <div class="card">
     <h2>Candy &amp; color stock</h2>
-    <p class="muted" style="margin-top:0">Mark a candy or a Jolly Rancher color out of stock and customers see it greyed out and can't order it. "Show as restocking" adds a "Restocking" label (with the date you pick, or "soon") under it on the shop. It clears when you mark the item back in stock.</p>
+    <p class="muted" style="margin-top:0">Mark a candy or a Jolly Rancher color out of stock and customers see it greyed out and can't order it. For other candies you can also type how many are left ("Show stock"): the shop shows the number, counts it down as orders come in, and marks the item out of stock at 0. (Not available for Jolly Ranchers.) "Show as restocking" adds a "Restocking" label (with the date you pick, or "soon") under it on the shop. It clears when you mark the item back in stock.</p>
     <strong>Candy</strong>
     <div id="candyStock" class="row" style="margin:6px 0 14px"></div>
     <strong>Jolly Rancher colors</strong>
@@ -505,6 +505,10 @@ function btn(action, fields, label, cls, ask){
 const rsCtl = (key, s) => `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;width:100%">
   ${s.restock ? `<span class="pill new">Restocking${s.restock.eta ? ' \u2013 ' + esc(s.restock.eta) : ' soon'}</span><button type="button" class="sm" data-rsoff="${esc(key)}">Clear</button>`
   : `<input type="date" data-rseta="${esc(key)}" title="Back on (optional)" style="width:160px;margin:0;padding:4px 8px;border:1px solid var(--field-line);border-radius:10px;background:var(--field);color:var(--ink)"><button type="button" class="sm" data-rson="${esc(key)}">Show as restocking</button>`}</div>`;
+const scCtl = s => !s.trackable ? '' : `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;width:100%">
+  <input type="text" inputmode="numeric" data-scin="${esc(s.candy)}" value="${s.count == null ? '' : s.count}" placeholder="How many left?" maxlength="4" style="width:130px;margin:0;padding:4px 8px">
+  <button type="button" class="sm" data-scset="${esc(s.candy)}">${s.count == null ? 'Show stock' : 'Update'}</button>${s.count == null ? '' : `<button type="button" class="sm" data-scclr="${esc(s.candy)}">Stop showing</button>`}
+  ${s.count == null ? '' : `<span class="muted">Shop shows ${s.count} left; it counts down as orders come in</span>`}</div>`;
 function render(d){
   window.__d = d;
   document.getElementById('count').textContent = `${d.today_count} pieces today (${d.day}) · refreshes every 10 seconds`;
@@ -528,7 +532,7 @@ function render(d){
   document.getElementById('candyStock').innerHTML = d.candy_stock.map(s =>
     `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.candy)}</strong>
      <span class="pill ${s.out ? 'new' : 'done'}">${s.out ? 'OUT OF STOCK' : 'in stock'}</span>
-     ${btn('/admin/stock', {candy: s.candy, out: s.out ? '0' : '1'}, s.out ? 'Back in stock' : 'Mark out of stock', '')}${rsCtl(s.candy, s)}</div>`).join('');
+     ${btn('/admin/stock', {candy: s.candy, out: s.out ? '0' : '1'}, s.out ? 'Back in stock' : 'Mark out of stock', '')}${scCtl(s)}${rsCtl(s.candy, s)}</div>`).join('');
   document.getElementById('stock').innerHTML = d.stock.map(s =>
     `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px"><strong>${esc(s.color)}</strong>
      <span class="pill ${s.out ? 'new' : 'done'}">${s.out ? 'OUT OF STOCK' : 'in stock'}</span>
@@ -875,6 +879,16 @@ setInterval(() => { if (!document.hidden) loadRestocks(); }, 15000);
     else if (t.dataset.photodel) { await salePost('/admin/photo/delete', {name: t.dataset.photodel}); location.reload(); }
   });
 })();
+
+// ---- stock counts ----
+document.addEventListener('click', async e => {
+  const t = e.target, set = t.dataset && t.dataset.scset, clr = t.dataset && t.dataset.scclr;
+  if (!set && !clr) return;
+  const key = set || clr, val = set ? [...document.querySelectorAll('[data-scin]')].find(i => i.dataset.scin === key).value.trim() : '';
+  const r = await salePost('/admin/stockcount', {candy: key, count: val});
+  if (!r.ok) { alert(r.body.error || 'Could not save.'); return; }
+  location.reload();
+});
 
 // ---- restocking labels ----
 document.addEventListener('click', async e => {
