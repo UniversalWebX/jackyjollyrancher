@@ -19,6 +19,9 @@
   .tabs button:hover{background:var(--hover)}
   .tabs button.on{background:var(--a1);color:#fff}
   .tabs button .pill{margin-left:auto}
+  .subtabs{margin:0 0 14px}.subtabs>div{display:flex;gap:6px;flex-wrap:wrap}.subtabs>div[hidden],.subtabs[hidden]{display:none}
+  .subtabs button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:7px 14px;font:inherit;font-size:.9rem;font-weight:700;cursor:pointer}
+  .subtabs button:hover{background:var(--hover)}.subtabs button.on{background:var(--a1);border-color:var(--a1);color:#fff}.subtabs button.on .pill{background:#fff;color:#c2185b}
   .tabs button.on .pill{background:#fff;color:#c2185b}
   .me{margin-top:auto;border-top:1px solid var(--sideline);padding-top:12px;display:flex;flex-direction:column;gap:8px}
   .me .who{display:flex;align-items:center;gap:10px}
@@ -95,26 +98,12 @@
 <aside class="side" id="side">
   <div class="brand"><img src="/static/logo.png" alt="Jacky's Jolly Ranchers"><div><b>Jolly Rancher</b><span>Staff panel</span></div></div>
   <nav class="tabs" id="tabs">
-    <div class="grp">Today</div>
-    <button type="button" data-tab="overview" class="on">Overview</button>
-    <button type="button" data-tab="orders">Orders <span id="tOrders" class="pill new" style="display:none"></span></button>
-    <div class="grp">Customers</div>
-    <button type="button" data-tab="chat">Students chat <span id="tChat" class="pill new" style="display:none"></span></button>
-    <button type="button" data-tab="suggestions">Suggestions <span id="tSugg" class="pill new" style="display:none"></span></button>
-    <button type="button" data-tab="people">People</button>
-    <div class="grp">Money</div>
-    <button type="button" data-tab="sales">Sales</button>
-    <button type="button" data-tab="stats">Stats</button>
-    <button type="button" data-tab="profits">Profits</button>
-    <button type="button" data-tab="coupons">Coupons</button>
-    <div class="grp">Stock</div>
-    <button type="button" data-tab="shopping">Shopping &amp; restocks <span id="tShop" class="pill new" style="display:none"></span></button>
-    <button type="button" data-tab="menu">Menu &amp; stock</button>
-    <div class="grp">Team</div>
-    <button type="button" data-tab="payouts">Payouts</button>
-    <button type="button" data-tab="team">Staff chat <span id="tTeam" class="pill new" style="display:none"></span></button>
-    <button type="button" data-tab="logs">Activity log</button>
-    <button type="button" data-tab="settings">Settings</button>
+    <button type="button" data-group="overview" class="on">Overview</button>
+    <button type="button" data-group="orders">Orders <span id="tOrders" class="pill new" style="display:none"></span></button>
+    <button type="button" data-group="customers">Customers <span id="gCustomers" class="pill new" style="display:none"></span></button>
+    <button type="button" data-group="money">Money</button>
+    <button type="button" data-group="stock">Stock <span id="gStock" class="pill new" style="display:none"></span></button>
+    <button type="button" data-group="team">Team <span id="gTeam" class="pill new" style="display:none"></span></button>
   </nav>
   <div class="me">
     <div class="who"><div class="av">{{ staff[0] }}</div><div><strong>{{ staff }}</strong><span>Signed in</span></div></div>
@@ -133,6 +122,30 @@
     <h1 id="pageTitle">Overview</h1>
     <div class="st"><p id="backup" style="{% if 'problem' in backup or 'off' in backup %}color:#ff6b72;font-weight:700{% endif %}">{{ backup }}</p></div>
   </header>
+  <div class="subtabs" id="subtabs" hidden>
+    <div data-grp="customers" hidden>
+      <button type="button" data-tab="chat">Students chat <span id="tChat" class="pill new" style="display:none"></span></button>
+      <button type="button" data-tab="suggestions">Suggestions <span id="tSugg" class="pill new" style="display:none"></span></button>
+      <button type="button" data-tab="people">People</button>
+    </div>
+    <div data-grp="money" hidden>
+      <button type="button" data-tab="sales">Sales</button>
+      <button type="button" data-tab="stats">Stats</button>
+      <button type="button" data-tab="profits">Profits</button>
+      <button type="button" data-tab="payouts">Payouts</button>
+      <button type="button" data-tab="coupons">Coupons</button>
+    </div>
+    <div data-grp="stock" hidden>
+      <button type="button" data-tab="shopping">Shopping &amp; restocks <span id="tShop" class="pill new" style="display:none"></span></button>
+      <button type="button" data-tab="menu">Menu &amp; stock</button>
+    </div>
+    <div data-grp="team" hidden>
+      <button type="button" data-tab="team">Staff chat <span id="tTeam" class="pill new" style="display:none"></span></button>
+      <button type="button" data-tab="logs">Activity log</button>
+      <button type="button" data-tab="settings">Settings</button>
+    </div>
+  </div>
+
 
   {% with msgs = get_flashed_messages(with_categories=true) %}
     {% for cat, m in msgs %}<div class="msg {{ cat }}">{{ m }}</div>{% endfor %}
@@ -952,11 +965,27 @@ document.getElementById('poRows').addEventListener('click', e => { const i = e.t
 
 // ---- tabs ----
 const TITLES = {overview: 'Overview', orders: 'Orders', chat: 'Students chat', people: 'People', sales: 'Sales', stats: 'Stats', profits: 'Profits', coupons: 'Coupons', suggestions: 'Suggestions', payouts: 'Payouts', shopping: 'Shopping & restocks', menu: 'Menu & stock', team: 'Staff chat', logs: 'Activity log', settings: 'Settings'};
+const GROUPS = {overview: ['overview'], orders: ['orders'], customers: ['chat', 'suggestions', 'people'], money: ['sales', 'stats', 'profits', 'payouts', 'coupons'], stock: ['shopping', 'menu'], team: ['team', 'logs', 'settings']};
+const GROUP_LABEL = {customers: 'Customers', money: 'Money', stock: 'Stock', team: 'Team'};
+const GROUP_OF = {}; Object.entries(GROUPS).forEach(([g, ts]) => ts.forEach(t => GROUP_OF[t] = g));
+function syncGroupBadges() {
+  [['gCustomers', ['tChat', 'tSugg']], ['gStock', ['tShop']], ['gTeam', ['tTeam']]].forEach(([id, subs]) => {
+    const n = subs.reduce((s, i) => { const e = document.getElementById(i); return s + (e && e.style.display !== 'none' ? (parseInt(e.textContent, 10) || 0) : 0); }, 0), b = document.getElementById(id);
+    b.textContent = n; b.style.display = n ? '' : 'none';
+  });
+}
+setInterval(syncGroupBadges, 1500);
 function showTab(t){
   if (!TITLES[t]) t = 'overview';
   document.body.classList.remove('nav-open');
   document.getElementById('pageTitle').textContent = TITLES[t]; window.scrollTo(0, 0);
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  const g = GROUP_OF[t];
+  document.getElementById('pageTitle').textContent = GROUPS[g].length > 1 ? GROUP_LABEL[g] : TITLES[t];
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.group === g));
+  const sub = document.getElementById('subtabs'); sub.hidden = GROUPS[g].length < 2;
+  sub.querySelectorAll('[data-grp]').forEach(d => d.hidden = d.dataset.grp !== g);
+  sub.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  try { sessionStorage.setItem('adminTab_' + g, t); } catch(e){}
   document.querySelectorAll('section[data-tab]').forEach(s => s.hidden = s.dataset.tab !== t);
   try { sessionStorage.setItem('adminTab', t); } catch(e){}
   if (t === 'overview') loadOverview();
@@ -969,8 +998,14 @@ function showTab(t){
   if (t === 'shopping') { loadShop(); loadRestocks(); }
   if (t === 'logs') loadLogs();
   if (t === 'team') loadTeam();
+  syncGroupBadges();
 }
-document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
+  const g = b.dataset.group; let t = GROUPS[g][0];
+  try { const last = sessionStorage.getItem('adminTab_' + g); if (last && GROUPS[g].includes(last)) t = last; } catch(e){}
+  showTab(t);
+}));
+document.getElementById('subtabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
 try { showTab(sessionStorage.getItem('adminTab') || 'overview'); } catch(e){ showTab('overview'); }
 document.getElementById('menuBtn').addEventListener('click', () => document.body.classList.add('nav-open'));
 document.getElementById('scrim').addEventListener('click', () => document.body.classList.remove('nav-open'));
