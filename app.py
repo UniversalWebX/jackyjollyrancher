@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -54,7 +55,15 @@ BULK_TIERS = ((12, 50), (8, 35), (5, 20), (3, 10))
 
 def bulk_percent(qty):
     return next((p for n, p in BULK_TIERS if qty >= n), 0)
+
+
+def round5(cents):
+    """Round to the nearest 5 cents (the smallest coin) so every price and payout can be paid in coins."""
+    return int(math.floor(cents / 5 + 0.5)) * 5
 COLORS = ["Any", "Blue", "Red", "Green", "Purple", "Pink"]
+# Business hours (Mon-Fri, local time): shown on the shop and the poster
+OPEN_AT, CLOSE_AT = "08:30", "15:00"
+HOURS_TEXT = "8:30 AM \u2013 3:00 PM"
 # Menu: (name, price in cents). Jolly Rancher has no fixed price here because it depends on the color (10c any / 25c chosen).
 # Every item can be marked out of stock in the admin panel. Prices of the extras were set at roughly 1.5x-2x store cost.
 MENU = [
@@ -660,6 +669,12 @@ def candies_out(db):
     return [n for n, _ in get_menu(db) if n in out]
 
 
+def get_restocking(db):
+    """{item or color name: {"eta": "YYYY-MM-DD" or ""}} for things staff marked as being restocked."""
+    v = _json_setting(db, "restocking", {})
+    return v if isinstance(v, dict) else {}
+
+
 def blocklist(db):
     try:
         return json.loads(get_setting(db, "blocklist", "[]"))
@@ -744,7 +759,7 @@ def log_event(staff, action, detail=""):
 
 
 LOG_LABELS = {
-    "/admin/restock": "Restock schedule", "/admin/coupon": "Coupon changed", "/admin/payouts": "Payout split changed", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
+    "/admin/restock": "Restock schedule", "/admin/restocking": "Restocking label changed", "/admin/suggestion": "Suggestion handled", "/admin/coupon": "Coupon changed", "/admin/payouts": "Payout split changed", "/admin/costs": "Candy cost changed", "/admin/expenses": "Expense", "/admin/shopping": "Shopping list",
     "/admin/order/": "Order changed", "/admin/stock": "Stock changed", "/admin/menu/add": "Menu item added/updated",
     "/admin/menu/remove": "Menu item removed", "/admin/photo": "Item photo changed", "/admin/schedule": "Schedule PDF changed", "/admin/roster": "Class list saved",
     "/admin/block": "Blocked someone", "/admin/unblock": "Unblocked someone", "/admin/account/add": "Account added",
@@ -808,14 +823,16 @@ def inject_common():
         with DB() as db:
             out, has_pdf, cout = out_of_stock(db), bool(get_setting(db, "schedule_pdf")), candies_out(db)
             menu = get_menu(db)
+            restocking = get_restocking(db)
     else:
-        out, has_pdf, cout, menu = [], False, [], MENU
+        out, has_pdf, cout, menu, restocking = [], False, [], MENU, {}
     photos = {}
     if request.endpoint in ("index", "order", "signin"):
         with DB() as db:
             photos = {k: len(v) for k, v in get_photos(db).items()}
     lb = leaderboard() if request.endpoint in ("index", "order", "signin") else []
-    return {"leaderboard": lb, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout,
+    pop = popular_items() if request.endpoint in ("index", "order", "signin") else []
+    return {"leaderboard": lb, "popular": pop, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
 
@@ -1269,27 +1286,28 @@ def order():
             if color == "Any" and all(c in out for c in COLORS if c != "Any"):
                 return render_template("index.html", error="Sorry, all Jolly Rancher colors are out of stock right now.", **ctx), 409
         stamp = datetime.now(TZ).isoformat(timespec="seconds")
-        line_totals = [int(round(base * (100 + pct) / 100)) * qty for candy, color, is_other, choice, qty, base in lines]   # after the bulk charge
+        line_totals = [round5(base * qty * (100 + pct) / 100) for candy, color, is_other, choice, qty, base in lines]   # after the bulk charge, in 5-cent steps
         subtotal = sum(line_totals)
         coupon, discount = None, 0
         code = re.sub(r"[^A-Z0-9\-]", "", request.form.get("coupon", "").upper())
         if code:
             items = get_coupons(db)
             coupon = next((x for x in items if x["code"] == code), None)
-            prob = "That coupon code isn't valid." if not coupon else coupon_problem(coupon, day)
+            prob = "That coupon code isn't valid." if not coupon else coupon_problem(coupon, day, phone)
             if prob:
                 return render_template("index.html", error=prob + " Remove it from your cart or try another code.", **ctx), 400
             discount = coupon_discount(coupon, subtotal)
             # spread the discount over the lines in proportion to what each costs (the last line takes the rounding)
             left = discount
             for i in range(len(line_totals)):
-                cut = left if i == len(line_totals) - 1 else int(round(discount * line_totals[i] / subtotal)) if subtotal else 0
+                cut = left if i == len(line_totals) - 1 else round5(discount * line_totals[i] / subtotal) if subtotal else 0
                 cut = min(cut, line_totals[i], left)
                 line_totals[i] -= cut
                 left -= cut
             for x in items:
                 if x["code"] == code:
                     x["used"] += 1
+                    x["used_by"] = x.get("used_by", []) + [phone]
             save_coupons(db, items)
         total, labels = sum(line_totals), []
         for (candy, color, is_other, choice, qty, base), line_cents in zip(lines, line_totals):
@@ -1407,12 +1425,13 @@ def load_admin_data():
         photos = get_photos(db)
         roster_n, has_pdf = len(roster_list(db)), bool(get_setting(db, "schedule_pdf"))
         blocked_accts = {r[0] for r in accts if is_blocked(db, r[0], r[1])}
+        restocking = get_restocking(db)
         today_count = db.q("SELECT COALESCE(SUM(qty), 0) FROM orders WHERE day=?", (day,)).fetchone()[0]
     return {
         "day": day, "default_limit": dl, "today_count": today_count,
         "backup": backup_text(), "roster_n": roster_n, "has_pdf": has_pdf,
-        "stock": [dict(color=c, out=c in out) for c in COLORS if c != "Any"],
-        "candy_stock": [dict(candy=n, out=n in cout) for n, _ in menu],
+        "stock": [dict(color=c, out=c in out, restock=restocking.get(c)) for c in COLORS if c != "Any"],
+        "candy_stock": [dict(candy=n, out=n in cout, restock=restocking.get(n)) for n, _ in menu],
         "menu": [dict(name=n, cents=c, photo=n in photos, builtin=product_img(n)) for n, c in menu],
         "blocks": [dict(i=i, type=b["t"], label=b["label"]) for i, b in enumerate(blocks)],
         "orders": _group_orders([r for r in rows if not _hidden(r[3], r[8])]),
@@ -1560,6 +1579,8 @@ def admin_stock():
             cur = set(candies_out(db))
             (cur.add if make_out else cur.discard)(candy)
             put_setting(db, "out_of_candy", "|".join(c for c in names if c in cur))
+            if not make_out:
+                _set_restocking(db, candy, None)
         flash(f"{candy} is now {'OUT OF STOCK' if make_out else 'back in stock'}.", "ok")
         return redirect(url_for("admin"))
     if color not in COLORS or color == "Any":
@@ -1568,8 +1589,38 @@ def admin_stock():
         cur = set(out_of_stock(db))
         (cur.add if make_out else cur.discard)(color)
         put_setting(db, "out_of_stock", ",".join(c for c in COLORS if c in cur))
+        if not make_out:
+            _set_restocking(db, color, None)
     flash(f"{color} is now {'OUT OF STOCK' if make_out else 'back in stock'}.", "ok")
     return redirect(url_for("admin"))
+
+
+def _set_restocking(db, key, eta):
+    """eta None = clear; "" = restocking soon (no date); "YYYY-MM-DD" = back on that day."""
+    cur = get_restocking(db)
+    if eta is None:
+        cur.pop(key, None)
+    else:
+        cur[key] = {"eta": eta}
+    put_setting(db, "restocking", json.dumps(cur))
+
+
+@app.post("/admin/restocking")
+@admin_required
+def admin_restocking():
+    key = request.form.get("key", "")
+    with _write_lock, DB() as db:
+        valid = {n for n, _ in get_menu(db)} | {c for c in COLORS if c != "Any"}
+        if key not in valid:
+            return jsonify(error="Unknown item."), 400
+        if request.form.get("on") != "1":
+            _set_restocking(db, key, None)
+            return jsonify(ok=True)
+        eta = request.form.get("eta", "").strip()
+        if eta and not DAY_RE.match(eta):
+            return jsonify(error="Pick a valid date, or leave it empty for 'soon'."), 400
+        _set_restocking(db, key, eta)
+    return jsonify(ok=True)
 
 
 # ---------- sales sheet (editable) ----------
@@ -1731,13 +1782,12 @@ def _grid_overrides(db):
 
 
 def _seed_sales(db):
-    """One-time: put the owner's existing spreadsheet numbers in (Thu Dec 3 $3.80, Fri Dec 4 $1.50)."""
-    if get_setting(db, "sales_seeded", ""):
+    """The old imported 'Earlier sales' rows (from the first spreadsheet) were removed on request.
+    One-time clean-up of any that are still in the database; nothing is imported any more."""
+    if get_setting(db, "earlier_removed", ""):
         return
-    for day, cents in (("2026-12-03", 380), ("2026-12-04", 150)):
-        db.q("INSERT INTO sales (order_id, day, name, item, cents, paid, note) VALUES (0,?,?,?,?,1,?)",
-             (day, "Earlier sales", "From first spreadsheet", cents, "imported"))
-    put_setting(db, "sales_seeded", "1")
+    db.q("DELETE FROM sales WHERE order_id=0 AND name='Earlier sales' AND note='imported'")
+    put_setting(db, "earlier_removed", "1")
     if not get_setting(db, "sales_grid", ""):
         put_setting(db, "sales_grid", json.dumps(GRID_SEED))
 
@@ -2269,7 +2319,8 @@ def get_coupons(db):
         if isinstance(c, dict) and c.get("code"):
             out.append(dict(code=str(c["code"]), kind="cents" if c.get("kind") == "cents" else "pct", value=int(c.get("value", 0)),
                             max_uses=int(c.get("max_uses", 0)), used=int(c.get("used", 0)), expires=str(c.get("expires", "")),
-                            active=bool(c.get("active", True))))
+                            active=bool(c.get("active", True)),
+                            used_by=[str(x) for x in c.get("used_by", []) if x][-5000:]))
     return out
 
 
@@ -2277,8 +2328,10 @@ def save_coupons(db, items):
     put_setting(db, "coupons", json.dumps(items))
 
 
-def coupon_problem(c, today_s):
-    """Why a coupon can't be used right now, or '' if it is fine."""
+def coupon_problem(c, today_s, phone=""):
+    """Why a coupon can't be used right now, or '' if it is fine. Each account can use a coupon only once."""
+    if phone and phone in c.get("used_by", []):
+        return "You've already used that coupon. Each coupon works once per account."
     if not c["active"]:
         return "That code isn't active."
     if c["expires"] and today_s > c["expires"]:
@@ -2289,9 +2342,8 @@ def coupon_problem(c, today_s):
 
 
 def coupon_discount(c, total_cents):
-    if c["kind"] == "pct":
-        return int(round(total_cents * c["value"] / 100))
-    return min(c["value"], total_cents)
+    d = total_cents * c["value"] / 100 if c["kind"] == "pct" else c["value"]
+    return min(round5(d), total_cents)          # whole nickels only, never more than the order
 
 
 def coupon_label(c):
@@ -2308,7 +2360,8 @@ def coupon_check():
         c = next((x for x in get_coupons(db) if x["code"] == code), None)
     if not c:
         return jsonify(error="That code isn't valid."), 404
-    prob = coupon_problem(c, today())
+    acct_ = current_account()
+    prob = coupon_problem(c, today(), acct_["phone"] if acct_ else "")
     if prob:
         return jsonify(error=prob), 400
     return jsonify(ok=True, code=c["code"], kind=c["kind"], value=c["value"], label=coupon_label(c))
@@ -2318,7 +2371,7 @@ def coupon_check():
 @admin_required
 def admin_coupons():
     with DB() as db:
-        return jsonify(coupons=get_coupons(db), today=today())
+        return jsonify(coupons=[{k: v for k, v in c.items() if k != "used_by"} for c in get_coupons(db)], today=today())
 
 
 @app.post("/admin/coupon/add")
@@ -2335,8 +2388,10 @@ def admin_coupon_add():
         return jsonify(error="The code needs 3 to 20 letters or numbers."), 400
     if kind == "pct" and not 1 <= value <= 100:
         return jsonify(error="Percent off must be between 1 and 100."), 400
-    if kind == "cents" and not 1 <= value <= 5000:
-        return jsonify(error="Dollars off must be between $0.01 and $50."), 400
+    if kind == "cents":
+        value = round5(value)                  # coupons come off in 5-cent steps so the total stays payable in coins
+        if not 5 <= value <= 5000:
+            return jsonify(error="Dollars off must be between $0.05 and $50."), 400
     mu = request.form.get("max_uses", "").strip()
     if mu and (not mu.isdigit() or int(mu) > 100000):
         return jsonify(error="Max uses must be a whole number (or empty for unlimited)."), 400
@@ -2352,7 +2407,7 @@ def admin_coupon_add():
             return jsonify(error="That code already exists."), 400
         if len(items) >= 100:
             return jsonify(error="Too many coupons. Delete some first."), 400
-        items.append(dict(code=code, kind=kind, value=value, max_uses=int(mu or 0), used=0, expires=exp, active=True))
+        items.append(dict(code=code, kind=kind, value=value, max_uses=int(mu or 0), used=0, expires=exp, active=True, used_by=[]))
         save_coupons(db, items)
     return jsonify(ok=True)
 
@@ -2395,6 +2450,92 @@ def leaderboard():
     return out
 
 
+# ---------- suggestion box + popular items ----------
+_pop_cache = {"t": 0, "rows": []}
+
+
+def popular_items():
+    """Best-selling menu items in the last 30 days (for 'You might also like' in the cart)."""
+    if time.time() - _pop_cache["t"] < 60:
+        return _pop_cache["rows"]
+    since = (datetime.now(TZ).date() - timedelta(days=30)).isoformat()
+    with DB() as db:
+        names = {n for n, _ in get_menu(db)}
+        rows = db.q("SELECT item, SUM(qty) FROM sales WHERE day>=? AND item<>'' GROUP BY item ORDER BY SUM(qty) DESC LIMIT 12", (since,)).fetchall()
+    out = [r[0] for r in rows if r[0] in names][:6]
+    _pop_cache.update(t=time.time(), rows=out)
+    return out
+
+
+def get_suggestions(db):
+    v = _json_setting(db, "suggestions", [])
+    return [s for s in v if isinstance(s, dict) and s.get("id")] if isinstance(v, list) else []
+
+
+@app.post("/suggest")
+def suggest():
+    check_csrf()
+    acct = current_account()
+    if not acct:
+        return jsonify(error="Sign in first so we know who the suggestion is from."), 403
+    text = norm(request.form.get("text", ""))
+    kind = request.form.get("kind", "candy")
+    kind = kind if kind in ("candy", "site", "other") else "other"
+    if len(text) < 3:
+        return jsonify(error="Write your suggestion first."), 400
+    if len(text) > 300:
+        return jsonify(error="Too long (max 300 characters)."), 400
+    if rate_limited("suggest", 5, 86400, key=acct["phone"]):
+        return jsonify(error="That's 5 suggestions today. Try again tomorrow."), 429
+    with _write_lock, DB() as db:
+        if is_blocked(db, acct["phone"], acct["name"]):
+            return jsonify(error=BLOCKED_MSG), 403
+        items = get_suggestions(db)
+        nid = max([s["id"] for s in items], default=0) + 1
+        items.append(dict(id=nid, name=acct["name"], text=text, kind=kind, at=datetime.now(TZ).isoformat(timespec="seconds"), done=False))
+        put_setting(db, "suggestions", json.dumps(items[-300:]))
+    notify_staff("New suggestion", f"{acct['name']}: {text}", tag="suggestion")
+    return jsonify(ok=True)
+
+
+@app.get("/admin/suggestions")
+@admin_required
+def admin_suggestions():
+    with DB() as db:
+        items = get_suggestions(db)
+    items.sort(key=lambda s: (s.get("done", False), s.get("at", "")), reverse=False)
+    open_ = [s for s in items if not s.get("done")]
+    return jsonify(suggestions=sorted(open_, key=lambda s: s["at"], reverse=True) + sorted([s for s in items if s.get("done")], key=lambda s: s["at"], reverse=True), open=len(open_))
+
+
+@app.post("/admin/suggestion/done")
+@admin_required
+def admin_suggestion_done():
+    try:
+        sid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    with _write_lock, DB() as db:
+        items = get_suggestions(db)
+        for s in items:
+            if s["id"] == sid:
+                s["done"] = request.form.get("done") == "1"
+        put_setting(db, "suggestions", json.dumps(items))
+    return jsonify(ok=True)
+
+
+@app.post("/admin/suggestion/delete")
+@admin_required
+def admin_suggestion_delete():
+    try:
+        sid = int(request.form.get("id", ""))
+    except ValueError:
+        abort(400)
+    with _write_lock, DB() as db:
+        put_setting(db, "suggestions", json.dumps([s for s in get_suggestions(db) if s["id"] != sid]))
+    return jsonify(ok=True)
+
+
 # ---------- payouts: who gets what share of the profit ----------
 DEFAULT_PAYOUTS = {"basis": "profit", "people": [{"name": "Jacky", "pct": 50, "paid": 0}, {"name": "Darian", "pct": 40, "paid": 0}, {"name": "Mani", "pct": 10, "paid": 0}]}
 
@@ -2422,13 +2563,23 @@ def admin_payouts():
         cogs += (u * qty) if u is not None else 0.0
     spent = sum(e.get("cents", 0) for e in expenses)
     profit = round(rev - cogs) if cfg["basis"] == "profit" else round(rev - spent)
-    pool = max(0, profit)
+    pool = max(0, profit) // 5 * 5               # only whole nickels get split
     total_pct = sum(p["pct"] for p in cfg["people"])
-    for p in cfg["people"]:
-        p["share"] = int(round(pool * p["pct"] / 100))
+    # share out the nickels: everyone gets the whole nickels of their share, leftovers go to the biggest remainders
+    units = pool // 5
+    exact = [units * p["pct"] / 100 for p in cfg["people"]]
+    got = [int(math.floor(x + 1e-9)) for x in exact]
+    target = int(math.floor(units * total_pct / 100 + 1e-9))
+    for i in sorted(range(len(got)), key=lambda i: exact[i] - got[i], reverse=True):
+        if sum(got) >= target:
+            break
+        got[i] += 1
+    for p, g in zip(cfg["people"], got):
+        p["share"] = g * 5
+        p["paid"] = round5(p["paid"])
         p["owed"] = p["share"] - p["paid"]
     return jsonify(basis=cfg["basis"], people=cfg["people"], revenue=int(rev), cost=round(cogs), spent=spent, profit=profit, pool=pool,
-                   total_pct=round(total_pct, 2), unassigned=int(round(pool * max(0, 100 - total_pct) / 100)))
+                   total_pct=round(total_pct, 2), unassigned=pool - sum(got) * 5)
 
 
 @app.post("/admin/payouts/save")
@@ -2440,7 +2591,7 @@ def admin_payouts_save():
         name = norm(str(p.get("name", "")))[:30]
         try:
             pct = round(float(p.get("pct", 0)), 2)
-            paid = int(round(float(p.get("paid", 0))))
+            paid = round5(float(p.get("paid", 0)))
         except (TypeError, ValueError):
             return jsonify(error="Percent and paid amounts must be numbers."), 400
         if not name:
