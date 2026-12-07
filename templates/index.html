@@ -131,6 +131,12 @@
   .rank .n{font-weight:800;color:var(--muted)}.rank .im{width:44px;height:44px;background:var(--photo-bg,#f3f0fb);border-radius:10px;padding:3px;overflow:hidden}.rank .im img,.rank .im svg{width:100%;height:100%;object-fit:contain}
   .rank .bar{height:8px;border-radius:99px;background:var(--soft);margin-top:4px;overflow:hidden}.rank .bar i{display:block;height:100%;background:var(--yellow);border-radius:99px}
   .rank .nm{font-weight:700;line-height:1.2}.rank .amt{text-align:right;font-weight:700}.rank .amt small{display:block;font-weight:400;color:var(--muted)}
+  .ord{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-top:12px}
+  .ord .top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline}.ord .when{color:var(--muted);font-size:.86rem}
+  .ord ul{margin:8px 0;padding-left:1.1em}.ord .tot{font-weight:800}
+  .pill{display:inline-block;font-size:.76rem;font-weight:700;border-radius:99px;padding:3px 10px;background:var(--soft);color:var(--ink)}.pill.new{background:#fff3c4;color:#6b4e00}.pill.done{background:#d9f5e5;color:#0b6b3f}
+  html[data-theme=dark] .pill.new{background:#4a3d12;color:#ffe08a}html[data-theme=dark] .pill.done{background:#12402b;color:#7ee2ac}
+  .ord .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.ord .acts button{padding:8px 14px;border-radius:99px;font-size:.88rem}.ord .danger{background:#c0262d;color:#fff;border-color:#c0262d}
   /* ---------- v2 polish ---------- */
   :focus-visible{outline:3px solid #ffb703;outline-offset:2px}
   .hero{background:radial-gradient(120% 140% at 85% 0%,#6a4be0 0,#3b2a9a 55%,#2a1d78 100%);padding:34px 32px;box-shadow:0 10px 30px rgba(59,42,154,.28)}
@@ -204,7 +210,7 @@
 </header>
 
 <main class="page">
-  {% if success %}<div class="msg ok big" id="okBanner"><strong>Order placed, thanks {{ success }}!</strong> Your {{ candy }} order is in.{% if price %} Pay {{ price_text }} when you collect (no card) ({{ price_why }}). (we need to make money sorry){% endif %}</div>{% endif %}
+  {% if success %}<div class="msg ok big" id="okBanner"><strong>Order placed, thanks {{ success }}!</strong> Your {{ candy }} order is in.{% if price %} Pay {{ price_text }} when you collect (no card) ({{ price_why }}). (we need to make money sorry){% endif %} Changed your mind? You can cancel in <a href="#orders">My orders</a>.</div>{% endif %}
   {% set popup = error or signin_error %}
   {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
@@ -300,6 +306,16 @@
 
   <!-- CHAT -->
   <!-- SUGGESTIONS -->
+  <!-- MY ORDERS -->
+  <section class="view" id="v-orders">
+    <p class="crumb"><a href="#home">&lsaquo; Back to the shop</a></p>
+    {% if account %}
+    <div class="box" id="ordBox"><h1>My orders</h1><p class="muted">Orders from the last 14 days. You can cancel an order until it's ready for pickup.</p><p class="cpmsg" id="ordMsg" role="status"></p><div id="ordList"></div></div>
+    {% else %}
+    <div class="box auth"><h1>My orders</h1><p class="muted">Sign in to see and cancel your orders.</p><a class="btn" href="#signin">Sign in</a></div>
+    {% endif %}
+  </section>
+
   <!-- MY CANDY STATS -->
   <section class="view" id="v-stats">
     <p class="crumb"><a href="#home">&lsaquo; Back to the shop</a></p>
@@ -353,7 +369,7 @@
 <a id="cartBar" class="cartbar" href="#cart" hidden><span id="cbN">0 items</span><b id="cbT"></b><span>View cart &rsaquo;</span></a>
 
 <footer class="ft">Jacky's Jolly Ranchers &middot; open {{ hours_text }} &middot; collect at school &middot; we don't take card, pay when you pick up
-  <div style="margin-top:8px"><a href="/terms">Terms of Service</a> &middot; <a href="/privacy">Privacy Policy</a> &middot; <a href="#suggest">Suggestions</a> &middot; <a href="#chat">Support chat</a>{% if account %} &middot; <a href="#stats">My stats</a>{% endif %}</div>
+  <div style="margin-top:8px"><a href="/terms">Terms of Service</a> &middot; <a href="/privacy">Privacy Policy</a> &middot; <a href="#suggest">Suggestions</a> &middot; <a href="#chat">Support chat</a>{% if account %} &middot; <a href="#orders">My orders</a> &middot; <a href="#stats">My stats</a>{% endif %}</div>
   <div class="tools"><button type="button" id="qrBtn">QR code</button> <button type="button" id="copyBtn">Copy link</button></div>
 </footer>
 
@@ -384,7 +400,7 @@
 {% endif %}
 
 <script>
-const PHOTOS = {{ photos|tojson }}, BUILTIN = {{ builtin|tojson }}, MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }}, RESTOCK = {{ restocking|tojson }}, POPULAR = {{ popular|tojson }}, STOCK = {{ stock_counts|tojson }}, MYSTATS = {{ mystats|tojson }}, OPEN_AT = {{ open_at|tojson }}, CLOSE_AT = {{ close_at|tojson }}, SHOP_TZ = {{ tz_name|tojson }}, HOURS = {{ hours_text|tojson }};
+const PHOTOS = {{ photos|tojson }}, BUILTIN = {{ builtin|tojson }}, MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }}, RESTOCK = {{ restocking|tojson }}, POPULAR = {{ popular|tojson }}, STOCK = {{ stock_counts|tojson }}, MYSTATS = {{ mystats|tojson }}, MYORDERS = {{ myorders|tojson }}, OPEN_AT = {{ open_at|tojson }}, CLOSE_AT = {{ close_at|tojson }}, SHOP_TZ = {{ tz_name|tojson }}, HOURS = {{ hours_text|tojson }};
 const TIERS = {{ bulk_tiers|tojson }}, MAXQ = {{ max_qty }}, DEFAULT_CANDY = 'Jolly Rancher';
 const HEX = {Blue:'#2b7de9', Red:'#e5262b', Green:'#2fb344', Purple:'#8b4fd8', Pink:'#f472b6'};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -584,7 +600,7 @@ document.getElementById('grid').addEventListener('click', e => {
 });
 try { const s = localStorage.getItem('jrColor'); if (s && COLORS.includes(s) && !OUT_COLORS.includes(s)) state.color = s; } catch (e) {}
 if (OUT_COLORS.includes(state.color)) state.color = COLORS.find(c => !OUT_COLORS.includes(c)) || 'Any';
-function drawCats() { document.getElementById('cats').innerHTML = cats.map(c => `<button type="button" data-cat="${c}" class="${c === cat && !term ? 'on' : ''}">${c}</button>`).join('') + '<span class="sp"></span>' + (MYSTATS ? '<a href="#stats">My stats</a>' : '') + '<a href="#signin">{{ 'Account' if account else 'Sign in' }}</a><a href="#suggest">Suggestions</a><a href="#chat">Support chat</a>'; }
+function drawCats() { document.getElementById('cats').innerHTML = cats.map(c => `<button type="button" data-cat="${c}" class="${c === cat && !term ? 'on' : ''}">${c}</button>`).join('') + '<span class="sp"></span>' + (MYSTATS ? '<a href="#orders">My orders</a><a href="#stats">My stats</a>' : '') + '<a href="#signin">{{ 'Account' if account else 'Sign in' }}</a><a href="#suggest">Suggestions</a><a href="#chat">Support chat</a>'; }
 document.addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; cat = b.dataset.cat === 'all' ? 'All' : b.dataset.cat; term = ''; document.getElementById('q').value = ''; go('home'); drawCats(); drawGrid(); });
 document.getElementById('q').addEventListener('input', e => { term = e.target.value.trim().toLowerCase(); if (term) cat = 'All'; go('home'); drawCats(); drawGrid(); });
 document.getElementById('heroArt').innerHTML = pic('Jolly Rancher', 'jr', 'Any');
@@ -605,6 +621,35 @@ function drawStats() {
     <ol class="rank">${m.top.map((x, i) => `<li><span class="n">${i + 1}</span><div class="im">${pic(x.item, kindOf(x.item), x.item === DEFAULT_CANDY ? 'Any' : '')}</div><div><div class="nm">${esc(x.item)}</div><div class="bar"><i style="width:${Math.max(6, Math.round(x.pieces / max * 100))}%"></i></div></div><div class="amt">${usd(x.cents)}<small>${x.pieces} piece${x.pieces === 1 ? '' : 's'}</small></div></li>`).join('')}</ol>`;
 }
 drawStats();
+
+// ---------- my orders + cancel ----------
+function drawOrders() {
+  const box = document.getElementById('ordList'); if (!box) return;
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+  try { const f = sessionStorage.getItem('jrFlash'); if (f) { document.getElementById('ordMsg').textContent = f; document.getElementById('ordMsg').className = 'cpmsg good'; sessionStorage.removeItem('jrFlash'); } } catch (e) {}
+  if (!MYORDERS.length) { box.innerHTML = '<div class="empty"><p><b>No recent orders.</b></p><a class="btn" href="#home">Start shopping</a></div>'; return; }
+  const when = o => new Date(o.day + 'T12:00:00').toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'});
+  box.innerHTML = MYORDERS.map((o, i) => `<div class="ord" data-i="${i}"><div class="top"><span><span class="pill ${o.status === 'done' ? 'done' : 'new'}">${o.status === 'done' ? 'Ready / picked up' : 'Placed'}</span> <span class="when">${when(o)}${o.pickup ? ' &middot; ' + esc(o.pickup) : ''}</span></div>
+    <ul>${o.lines.map(l => `<li>${l.qty} &times; ${esc(l.item)}${l.color ? ' (' + esc(l.color) + ')' : ''}</li>`).join('')}</ul>
+    <div class="tot">Pay ${usd(o.total)} at pickup</div>
+    ${o.can_cancel ? `<div class="acts"><button type="button" class="btn" data-cancel="${i}">Cancel order</button></div>` : ''}</div>`).join('');
+}
+document.addEventListener('click', async e => {
+  const c = e.target.closest('[data-cancel]'), y = e.target.closest('[data-cancel-yes]'), n = e.target.closest('[data-cancel-no]');
+  if (c) { c.parentElement.innerHTML = `<span class="muted">Cancel this order?</span><button type="button" class="btn danger" data-cancel-yes="${c.dataset.cancel}">Yes, cancel it</button><button type="button" class="btn" data-cancel-no="${c.dataset.cancel}">Keep it</button>`; return; }
+  if (n) { n.parentElement.innerHTML = `<button type="button" class="btn" data-cancel="${n.dataset.cancelNo}">Cancel order</button>`; return; }
+  if (!y) return;
+  y.disabled = true; y.textContent = 'Cancelling...';
+  const o = MYORDERS[+y.dataset.cancelYes], msg = document.getElementById('ordMsg');
+  try {
+    const r = await fetch('/order/cancel', {method: 'POST', headers: {'X-CSRF': {{ csrf_token()|tojson }}}, body: new URLSearchParams({csrf: {{ csrf_token()|tojson }}, ids: o.ids.join(',')})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg.textContent = j.error || 'Something went wrong. Please try again.'; msg.className = 'cpmsg bad'; y.disabled = false; y.textContent = 'Yes, cancel it'; return; }
+    try { sessionStorage.setItem('jrFlash', 'Your order was cancelled.'); } catch (e) {}
+    location.replace('/?cancelled=1#orders');
+  } catch (err) { msg.textContent = 'No connection. Please try again.'; msg.className = 'cpmsg bad'; y.disabled = false; y.textContent = 'Yes, cancel it'; }
+});
+drawOrders();
 // ---------- suggestions: search hints, 'you might also like', suggestion box ----------
 document.getElementById('qlist').innerHTML = MENU.map(m => '<option value="' + esc(m[0]) + '">').join('');
 function drawAlso() {

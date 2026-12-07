@@ -849,7 +849,8 @@ def inject_common():
     pop = popular_items() if request.endpoint in ("index", "order", "signin") else []
     acct = current_account() if request.endpoint in ("index", "order", "signin") else None
     mystats = my_stats(acct["phone"]) if acct else None
-    return {"leaderboard": lb, "popular": pop, "mystats": mystats, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "stock_counts": stock_counts, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
+    myorders = my_orders(acct["phone"]) if acct else []
+    return {"leaderboard": lb, "popular": pop, "mystats": mystats, "myorders": myorders, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "stock_counts": stock_counts, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
 
@@ -2528,6 +2529,78 @@ def my_stats(phone):
     top = sorted(items.values(), key=lambda x: (-x["pieces"], -x["cents"], x["item"]))
     fav_color = max(colors.items(), key=lambda kv: (kv[1], kv[0]))[0] if colors else ""
     return {"spent": spent, "pieces": pieces, "orders": len(stamps), "top": top[:6], "kinds": len(items), "fav_color": fav_color, "first": first, "last": last}
+
+
+# ---------- my orders + cancelling (customers only ever see and cancel their own) ----------
+def my_orders(phone, days=14):
+    since = (datetime.now(TZ).date() - timedelta(days=days)).isoformat()
+    with DB() as db:
+        rows = db.q("SELECT o.id, o.candy, o.color, o.qty, o.status, o.day, o.created_at, o.pickup, COALESCE(SUM(s.cents), 0) "
+                    "FROM orders o LEFT JOIN sales s ON s.order_id = o.id WHERE o.phone=? AND o.day>=? "
+                    "GROUP BY o.id, o.candy, o.color, o.qty, o.status, o.day, o.created_at, o.pickup ORDER BY o.id DESC",
+                    (phone, since)).fetchall()
+    groups = {}
+    for oid, candy, color, qty, status, day, stamp, pickup, cents in rows:
+        g_ = groups.setdefault((stamp, pickup), {"ids": [], "day": day, "stamp": stamp, "pickup": pickup, "status": status, "lines": [], "total": 0})
+        g_["ids"].append(oid)
+        g_["total"] += int(cents or 0)
+        if status != "new":
+            g_["status"] = status
+        g_["lines"].append({"item": candy, "color": "" if color in ("", "Any") else color, "qty": int(qty or 1), "cents": int(cents or 0)})
+    out = list(groups.values())
+    for g_ in out:
+        g_["can_cancel"] = g_["status"] == "new"
+    return out[:20]
+
+
+@app.post("/order/cancel")
+def order_cancel():
+    check_csrf()
+    acct = current_account()
+    if not acct:
+        return jsonify(error="Please sign in first."), 403
+    phone = acct["phone"]
+    if rate_limited("cancel", 10, 3600, key=phone):
+        return jsonify(error="That's a lot of cancellations. Please message the team instead."), 429
+    ids = [int(x) for x in request.form.get("ids", "").split(",")[:MAX_QTY * 2] if x.strip().isdigit()]
+    if not ids:
+        return jsonify(error="We couldn't tell which order to cancel."), 400
+    with _write_lock, DB() as db:
+        marks = ",".join("?" * len(ids))
+        mine = db.q(f"SELECT DISTINCT created_at FROM orders WHERE phone=? AND id IN ({marks})", (phone, *ids)).fetchall()
+        if not mine:
+            return jsonify(error="We couldn't find that order on your account."), 404
+        rows = []
+        for (stamp,) in mine:                                   # always cancel the whole order, never part of it
+            rows += db.q("SELECT id, candy, qty, status, name FROM orders WHERE phone=? AND created_at=?", (phone, stamp)).fetchall()
+        if any(r[3] != "new" for r in rows):
+            return jsonify(error="That order is already ready or picked up, so it can't be cancelled here. Message the team if something is wrong."), 409
+        oids = [r[0] for r in rows]
+        marks = ",".join("?" * len(oids))
+        notes = {n for (n,) in db.q(f"SELECT note FROM sales WHERE order_id IN ({marks})", oids).fetchall() if n and n.startswith("coupon ")}
+        if notes:                                               # give the coupon back so it can be used again
+            items = get_coupons(db)
+            for x in items:
+                if f"coupon {x['code']}" in notes and phone in x.get("used_by", []):
+                    x["used_by"].remove(phone)
+                    x["used"] = max(0, x["used"] - 1)
+            save_coupons(db, items)
+        counts = get_stock_counts(db)                           # put counted items back on the shelf
+        back = {}
+        for _, candy, qty, _, _ in rows:
+            if candy in counts:
+                back[candy] = back.get(candy, 0) + qty
+        if back:
+            for candy, n in back.items():
+                counts[candy] += n
+            put_setting(db, "stock_counts", json.dumps(counts))
+        db.q(f"DELETE FROM sales WHERE order_id IN ({marks})", oids)
+        db.q(f"DELETE FROM orders WHERE id IN ({marks})", oids)
+    summary = ", ".join(f"{r[2]} × {r[1]}" for r in rows)
+    log_event("(customer)", "Order cancelled", f"{rows[0][4]}: {summary}")
+    notify_staff("Order cancelled", f"{rows[0][4]} cancelled: {summary}", tag="order")
+    _lb_cache["t"] = 0
+    return jsonify(ok=True)
 
 
 # ---------- suggestion box + popular items ----------
