@@ -847,7 +847,9 @@ def inject_common():
             photos = {k: len(v) for k, v in get_photos(db).items()}
     lb = leaderboard() if request.endpoint in ("index", "order", "signin") else []
     pop = popular_items() if request.endpoint in ("index", "order", "signin") else []
-    return {"leaderboard": lb, "popular": pop, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "stock_counts": stock_counts, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
+    acct = current_account() if request.endpoint in ("index", "order", "signin") else None
+    mystats = my_stats(acct["phone"]) if acct else None
+    return {"leaderboard": lb, "popular": pop, "mystats": mystats, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "stock_counts": stock_counts, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
 
@@ -2501,6 +2503,31 @@ def leaderboard():
         out.append(dict(name=short, cents=int(cents or 0), pieces=int(qty or 0)))
     _lb_cache.update(t=time.time(), rows=out)
     return out
+
+
+# ---------- my candy stats (signed-in customers see only their own orders) ----------
+def my_stats(phone):
+    with DB() as db:
+        rows = db.q("SELECT s.item, s.color, s.cents, s.qty, s.day, o.created_at FROM sales s JOIN orders o ON o.id = s.order_id WHERE o.phone=? ORDER BY s.day, o.created_at",
+                    (phone,)).fetchall()
+    items, colors, stamps = {}, {}, set()
+    spent = pieces = 0
+    first = last = ""
+    for item, color, cents, qty, day, stamp in rows:
+        cents, qty = int(cents or 0), int(qty or 1)
+        spent += cents
+        pieces += qty
+        stamps.add(stamp)
+        first = first or day
+        last = day
+        it = items.setdefault(item, {"item": item, "pieces": 0, "cents": 0})
+        it["pieces"] += qty
+        it["cents"] += cents
+        if item == DEFAULT_CANDY and color:
+            colors[color] = colors.get(color, 0) + qty
+    top = sorted(items.values(), key=lambda x: (-x["pieces"], -x["cents"], x["item"]))
+    fav_color = max(colors.items(), key=lambda kv: (kv[1], kv[0]))[0] if colors else ""
+    return {"spent": spent, "pieces": pieces, "orders": len(stamps), "top": top[:6], "kinds": len(items), "fav_color": fav_color, "first": first, "last": last}
 
 
 # ---------- suggestion box + popular items ----------
