@@ -47,7 +47,10 @@ if USE_PG:
 
 _write_lock = threading.Lock()
 DEFAULT_CANDY = "Jolly Rancher"
-MAX_QTY = 16
+MAX_QTY = 1                                           # one item per order
+MAX_IDS = 16                                          # grouped legacy order rows an admin action can touch at once
+# Everything is free. Set the ALL_FREE environment variable to 0 on Render to bring prices (and custom candy pricing) back.
+ALL_FREE = os.environ.get("ALL_FREE", "1") != "0"
 STAFF = ["Jacky", "Naveed", "Darian", "Mani 🐒"]        # fixed staff profiles; each has their own login and activity log
 # small bulk surcharge: (minimum quantity, percent added to each piece), checked from the biggest tier down
 BULK_TIERS = ((12, 50), (8, 35), (5, 20), (3, 10))
@@ -850,7 +853,7 @@ def inject_common():
     acct = current_account() if request.endpoint in ("index", "order", "signin") else None
     mystats = my_stats(acct["phone"]) if acct else None
     myorders = my_orders(acct["phone"]) if acct else []
-    return {"leaderboard": lb, "popular": pop, "mystats": mystats, "myorders": myorders, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "stock_counts": stock_counts, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
+    return {"leaderboard": lb, "popular": pop, "mystats": mystats, "myorders": myorders, "photos": photos, "builtin": {n: product_img(n) for n, _ in menu if product_img(n)}, "bulk_tiers": BULK_TIERS, "max_qty": MAX_QTY, "free": ALL_FREE, "shop_menu": [(n, 0) for n, _ in menu] if ALL_FREE else list(menu), "colors": COLORS, "out": out, "has_pdf": has_pdf, "menu": menu, "candy_out": cout, "restocking": restocking, "stock_counts": stock_counts, "hours_text": HOURS_TEXT, "open_at": OPEN_AT, "close_at": CLOSE_AT, "tz_name": str(TZ),
             "all_out": all(c in out for c in COLORS if c != "Any"),
             "account": current_account() if request.endpoint in ("index", "order", "signin") else None}
 
@@ -1248,6 +1251,10 @@ def order():
         raw_lines = [dict(candy=request.form.get("candy", DEFAULT_CANDY), color=request.form.get("color", "Any"),
                           other=request.form.get("other", ""), qty=request.form.get("qty", "1"))]
     first = raw_lines[0]
+    if len(raw_lines) > 1:
+        return render_template("index.html", error="You can only order 1 item per order.", pickup=pickup), 400
+    if norm(str(first.get("other", ""))):
+        return render_template("index.html", error="Custom candy isn't available. Please pick something from the shop.", pickup=pickup), 400
     ctx = dict(other=norm(str(first.get("other", ""))), pickup=pickup, pickup_at=pickup_at)
     with DB() as db:
         prices = dict(get_menu(db))
@@ -1258,7 +1265,7 @@ def order():
         except ValueError:
             qty = 0
         if not 1 <= qty <= MAX_QTY:
-            return render_template("index.html", error=f"Quantity must be a whole number from 1 to {MAX_QTY}.", **ctx), 400
+            return render_template("index.html", error="You can only order 1 item per order.", **ctx), 400
         other = norm(str(x.get("other", "")))
         choice = str(x.get("candy", DEFAULT_CANDY))
         choice = choice if choice in prices else DEFAULT_CANDY
@@ -1267,11 +1274,11 @@ def order():
         color = "" if (other or choice != DEFAULT_CANDY) else (color if color in COLORS else "Any")
         if len(candy) > 40:
             return render_template("index.html", error="Candy name is too long (max 40 characters).", **ctx), 400
-        base = 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
+        base = 0 if ALL_FREE else 300 if other else 10 if color == "Any" else 25 if color else (prices.get(candy) or 0)
         lines.append((candy, color, bool(other), choice, qty, base))
     pieces = sum(l[4] for l in lines)
     if pieces > MAX_QTY:
-        return render_template("index.html", error=f"One order can have at most {MAX_QTY} pieces in total (your cart has {pieces}).", **ctx), 400
+        return render_template("index.html", error="You can only order 1 item per order.", **ctx), 400
     if not pickup:
         return render_template("index.html", error="Please say where to collect your candy (lunch, a break, or a class with Jacky).", **ctx), 400
     if len(pickup) > 80:
@@ -1295,6 +1302,10 @@ def order():
     with _write_lock, DB() as db:
         if is_blocked(db, phone, name):
             return render_template("index.html", error=BLOCKED_MSG, **ctx), 403
+        used_today = db.q("SELECT COUNT(DISTINCT created_at) FROM orders WHERE phone=? AND day=?", (phone, day)).fetchone()[0]
+        if used_today >= limit_for(db, phone):
+            return render_template("index.html", error="You've already ordered today. It's 1 order per day, so come back tomorrow! "
+                                   "If you cancel today's order in My orders you can order again.", **ctx), 429
         out, cout = out_of_stock(db), candies_out(db)
         for candy, color, is_other, choice, qty, base in lines:
             if not is_other and choice in cout:
@@ -1315,7 +1326,7 @@ def order():
         line_totals = [round5(base * qty * (100 + pct) / 100) for candy, color, is_other, choice, qty, base in lines]   # after the bulk charge, in 5-cent steps
         subtotal = sum(line_totals)
         coupon, discount = None, 0
-        code = re.sub(r"[^A-Z0-9\-]", "", request.form.get("coupon", "").upper())
+        code = "" if ALL_FREE else re.sub(r"[^A-Z0-9\-]", "", request.form.get("coupon", "").upper())
         if code:
             items = get_coupons(db)
             coupon = next((x for x in items if x["code"] == code), None)
@@ -1353,14 +1364,16 @@ def order():
     log_event("(customer)", "Order placed", f"{name}: {summary}, ${total / 100:.2f}" + (f" (coupon {code}, -${discount / 100:.2f})" if discount else ""))
     _lb_cache["t"] = 0
     notify_staff("New order", f"{name}: {summary}" + (f" · {pickup}" if pickup else ""), tag="order")
-    price_text = f"${total / 100:.2f}" if total >= 100 else f"{total} cents"
+    price_text = "nothing" if ALL_FREE else f"${total / 100:.2f}" if total >= 100 else f"{total} cents"
     why = f"{pieces} piece{'s' if pieces != 1 else ''}" + (f", includes a {pct}% bulk charge" if pct else "")
     if len(lines) == 1 and lines[0][4] == 1 and not pct:
         c0 = lines[0]
         why = "custom candy" if c0[2] else "any color" if c0[1] == "Any" else "you chose a color" if c0[1] else c0[0]
+    if ALL_FREE:
+        why = "it's free"
     if discount:
         why += f", coupon {code} saved you ${discount / 100:.2f}"
-    return render_template("index.html", success=name, candy=summary, price=total, price_text=price_text, price_why=why)
+    return render_template("index.html", success=name, candy=summary, price=total, price_text=price_text, price_why=why, free=ALL_FREE)
 
 
 @app.get("/healthz")
@@ -1431,7 +1444,7 @@ def _group_orders(rows):
 def _ids_arg(oid):
     """The order id from the URL, plus any others in the same grouped order (form field ids='1,2,3')."""
     ids = {oid}
-    for part in request.form.get("ids", "").split(",")[:MAX_QTY]:
+    for part in request.form.get("ids", "").split(",")[:MAX_IDS]:
         if part.strip().isdigit():
             ids.add(int(part))
     return sorted(ids)
@@ -2562,7 +2575,7 @@ def order_cancel():
     phone = acct["phone"]
     if rate_limited("cancel", 10, 3600, key=phone):
         return jsonify(error="That's a lot of cancellations. Please message the team instead."), 429
-    ids = [int(x) for x in request.form.get("ids", "").split(",")[:MAX_QTY * 2] if x.strip().isdigit()]
+    ids = [int(x) for x in request.form.get("ids", "").split(",")[:MAX_IDS * 2] if x.strip().isdigit()]
     if not ids:
         return jsonify(error="We couldn't tell which order to cancel."), 400
     with _write_lock, DB() as db:

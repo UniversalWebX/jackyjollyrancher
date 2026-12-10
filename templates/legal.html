@@ -11,9 +11,9 @@
   <h2>1. Who can use the shop</h2>
   <p>Accounts are limited to people on Jacky's class list. Use your real name and a phone number or email that belongs to you. Don't create accounts for other people or try to get around the sign-in checks. We may block anyone who misuses the shop.</p>
   <h2>2. Orders and prices</h2>
-  <p>Prices are shown in Canadian dollars on the shop and in your cart. Jolly Ranchers cost 10&cent; for any colour and 25&cent; for a colour you choose. Other items and special requests have the price shown at checkout. Orders of more pieces cost a little more per piece, and the cart shows your exact total before you place the order. An order is a request until we hand you your candy; we may refuse or cancel an order, for example if an item is out of stock.</p>
+  {% if free %}<p>Everything in the shop is currently free. Each account can place 1 order per day, with 1 item per order, and orders are collected in person from Jacky.</p>{% else %}<p>Prices are shown in Canadian dollars on the shop and in your cart. Jolly Ranchers cost 10&cent; for any colour and 25&cent; for a colour you choose. Other items have the price shown at checkout.</p>{% endif %}
   <h2>3. Payment</h2>
-  <p><strong>We don't take card.</strong> You pay in person when you collect your order. Nothing is charged through this website, and you should never be asked for card details here.</p>
+  <p>{% if free %}<strong>There is nothing to pay.</strong>{% else %}<strong>We don't take card.</strong> You pay in person when you collect your order.{% endif %} Nothing is charged through this website, and you should never be asked for card details here.</p>
   <h2>4. Pickup</h2>
   <p>You choose where to collect (lunch, a break, or a class you share with Jacky) and, optionally, a date. Pickups happen at school and must follow school rules. If you don't collect your order, we may cancel it.</p>
   <h2>5. Candy and allergies</h2>
