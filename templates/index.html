@@ -137,6 +137,8 @@
   .pill{display:inline-block;font-size:.76rem;font-weight:700;border-radius:99px;padding:3px 10px;background:var(--soft);color:var(--ink)}.pill.new{background:#fff3c4;color:#6b4e00}.pill.done{background:#d9f5e5;color:#0b6b3f}
   html[data-theme=dark] .pill.new{background:#4a3d12;color:#ffe08a}html[data-theme=dark] .pill.done{background:#12402b;color:#7ee2ac}
   .ord .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}.ord .acts button{padding:8px 14px;border-radius:99px;font-size:.88rem}.ord .danger{background:#c0262d;color:#fff;border-color:#c0262d}
+  body.free .cpn,body.free .cpmsg,body.free #sumBulk,body.free .bulknote,body.free #fPrice,body.free .pricehd{display:none}
+  body.one .qrow select.q,body.one .line select.q{display:none}
   /* ---------- v2 polish ---------- */
   :focus-visible{outline:3px solid #ffb703;outline-offset:2px}
   .hero{background:radial-gradient(120% 140% at 85% 0%,#6a4be0 0,#3b2a9a 55%,#2a1d78 100%);padding:34px 32px;box-shadow:0 10px 30px rgba(59,42,154,.28)}
@@ -210,7 +212,7 @@
 </header>
 
 <main class="page">
-  {% if success %}<div class="msg ok big" id="okBanner"><strong>Order placed, thanks {{ success }}!</strong> Your {{ candy }} order is in.{% if price %} Pay {{ price_text }} when you collect (no card) ({{ price_why }}). (we need to make money sorry){% endif %} Changed your mind? You can cancel in <a href="#orders">My orders</a>.</div>{% endif %}
+  {% if success %}<div class="msg ok big" id="okBanner"><strong>Order placed, thanks {{ success }}!</strong> Your {{ candy }} order is in.{% if free %} It's free, just collect it at pickup.{% elif price %} Pay {{ price_text }} when you collect (no card) ({{ price_why }}). (we need to make money sorry){% endif %} Changed your mind? You can cancel in <a href="#orders">My orders</a>.</div>{% endif %}
   {% set popup = error or signin_error %}
   {% if popup %}<noscript><div class="msg err">{{ popup }}</div></noscript>{% endif %}
 
@@ -218,29 +220,29 @@
   <section class="view" id="v-home">
     <p class="hours" id="hoursBar"><span class="dot"></span><span><b>Open {{ hours_text }}</b>, Monday to Friday</span><span id="hoursNow"></span></p>
     <div class="hero">
-      <div><span class="tag">Jacky's candy shop</span><h1>Fresh Jolly Ranchers, delivered to you at school</h1><p>Any color for just 10&cent;. Pick your favourite colour for 25&cent;. Add to your cart, check out, and collect from Jacky at lunch or a break.</p><button type="button" class="go" data-cat="all">Shop all candy</button></div>
+      <div><span class="tag">Jacky's candy shop</span><h1>Fresh Jolly Ranchers, delivered to you at school</h1><p>{% if free %}Everything is free! Pick one item a day, check out, and collect it from Jacky at lunch or a break.{% else %}Any color for just 10&cent;. Pick your favourite colour for 25&cent;. Add to your cart, check out, and collect from Jacky at lunch or a break.{% endif %}</p><button type="button" class="go" data-cat="all">Shop all candy</button></div>
       <div class="art" id="heroArt"></div>
     </div>
     {% if leaderboard %}<div class="lb"><h2>Top customers</h2><ol>{% for p in leaderboard %}<li><span class="rk">{{ loop.index }}</span><span><span class="who">{{ p.name }}</span><br><span class="muted">${{ '%.2f' % (p.cents / 100) }} &middot; {{ p.pieces }} piece{{ '' if p.pieces == 1 else 's' }}</span></span></li>{% endfor %}</ol></div>{% endif %}
     <div class="perks">
-      <div class="perk"><i aria-hidden="true">&#127852;</i><span><b>Jolly Ranchers</b>10&cent; any colour, 25&cent; for a colour you choose</span></div>
-      <div class="perk"><i aria-hidden="true">&#128717;</i><span><b>Buy more, pick up easily</b>Up to {{ max_qty }} pieces per order</span></div>
-      <div class="perk"><i aria-hidden="true">&#128181;</i><span><b>We don't take card</b>Pay Jacky when you collect</span></div>
+      <div class="perk"><i aria-hidden="true">&#127852;</i><span><b>Jolly Ranchers</b>{% if free %}Free, in any colour you like{% else %}10&cent; any colour, 25&cent; for a colour you choose{% endif %}</span></div>
+      <div class="perk"><i aria-hidden="true">&#128717;</i><span><b>{% if max_qty == 1 %}1 item, 1 order a day{% else %}Buy more, pick up easily{% endif %}</b>{% if max_qty == 1 %}Order again tomorrow{% else %}Up to {{ max_qty }} pieces per order{% endif %}</span></div>
+      <div class="perk"><i aria-hidden="true">&#128181;</i><span><b>{% if free %}Nothing to pay{% else %}We don't take card{% endif %}</b>{% if free %}Just collect it from Jacky{% else %}Pay Jacky when you collect{% endif %}</span></div>
       <div class="perk"><i aria-hidden="true">&#128172;</i><span><b>Support chat</b>Questions or problems? Message the team</span></div>
     </div>
     <div class="shopwrap">
       <aside class="filters" id="filters" aria-label="Filters">
         <h3>Department</h3><div id="fCats"></div>
-        <h3>Price</h3><div id="fPrice"></div>
+        <h3 class="pricehd">Price</h3><div id="fPrice"></div>
         <h3>Availability</h3><label class="chk"><input type="checkbox" id="fStock"> In stock only</label>
       </aside>
       <div class="results">
         <p class="crumb" id="crumb"></p>
-        <div class="resbar"><span id="resCount"></span><button type="button" class="ftog" id="fToggle" aria-expanded="false" aria-controls="filters">Filters</button><label>Sort by <select id="sort" class="q"><option value="">Featured</option><option value="lo">Price: low to high</option><option value="hi">Price: high to low</option><option value="az">Name: A to Z</option></select></label></div>
+        <div class="resbar"><span id="resCount"></span><button type="button" class="ftog" id="fToggle" aria-expanded="false" aria-controls="filters">Filters</button><label>Sort by <select id="sort" class="q"><option value="">Featured</option>{% if not free %}<option value="lo">Price: low to high</option><option value="hi">Price: high to low</option>{% endif %}<option value="az">Name: A to Z</option></select></label></div>
         <h2 class="sec" id="gridTitle">All candy</h2>
         <div class="grid" id="grid"></div>
         <p class="muted" id="noRes" style="display:none">Nothing matches your search.</p>
-    <p class="muted" style="margin-top:14px">Bigger orders cost a bit more per piece: {% for n, p in bulk_tiers|reverse %}{{ n }}+ pieces is +{{ p }}%{{ ", " if not loop.last else "" }}{% endfor %}.</p>
+    <p class="muted bulknote" style="margin-top:14px">Bigger orders cost a bit more per piece: {% for n, p in bulk_tiers|reverse %}{{ n }}+ pieces is +{{ p }}%{{ ", " if not loop.last else "" }}{% endfor %}.</p>
       </div>
     </div>
   </section>
@@ -272,7 +274,7 @@
           <p class="muted" style="margin:6px 0 0">Lunch, breaks between classes, or classes you're in with Jacky.</p>
           {% if has_pdf %}<button type="button" class="sm" id="schedBtn" style="margin-top:8px">View Jacky's schedule</button>{% endif %}
           <button type="submit" class="buy" id="submitBtn">Place your order</button>
-          <div class="msg" style="margin:10px 0 0;padding:8px 10px;background:var(--soft);font-size:.86rem"><strong>We don't take card.</strong> You pay Jacky when you collect your candy.</div><p class="muted" style="margin:8px 0 0;font-size:.82rem">Ordering as <strong>{{ account.name }}</strong>.</p>
+          <div class="msg" style="margin:10px 0 0;padding:8px 10px;background:var(--soft);font-size:.86rem">{% if free %}<strong>It's free!</strong> Just collect your candy from Jacky. One order a day.{% else %}<strong>We don't take card.</strong> You pay Jacky when you collect your candy.{% endif %}</div><p class="muted" style="margin:8px 0 0;font-size:.82rem">Ordering as <strong>{{ account.name }}</strong>.</p>
         </form>
         {% else %}
         <p class="muted" style="margin:4px 0 0">Sign in to check out.</p>
@@ -368,7 +370,7 @@
 </main>
 <a id="cartBar" class="cartbar" href="#cart" hidden><span id="cbN">0 items</span><b id="cbT"></b><span>View cart &rsaquo;</span></a>
 
-<footer class="ft">Jacky's Jolly Ranchers &middot; open {{ hours_text }} &middot; collect at school &middot; we don't take card, pay when you pick up
+<footer class="ft">Jacky's Jolly Ranchers &middot; open {{ hours_text }} &middot; collect at school &middot; {% if free %}everything is free{% else %}we don't take card, pay when you pick up{% endif %}
   <div style="margin-top:8px"><a href="/terms">Terms of Service</a> &middot; <a href="/privacy">Privacy Policy</a> &middot; <a href="#suggest">Suggestions</a> &middot; <a href="#chat">Support chat</a>{% if account %} &middot; <a href="#orders">My orders</a> &middot; <a href="#stats">My stats</a>{% endif %}</div>
   <div class="tools"><button type="button" id="qrBtn">QR code</button> <button type="button" id="copyBtn">Copy link</button></div>
 </footer>
@@ -400,12 +402,13 @@
 {% endif %}
 
 <script>
-const PHOTOS = {{ photos|tojson }}, BUILTIN = {{ builtin|tojson }}, MENU = {{ menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }}, RESTOCK = {{ restocking|tojson }}, POPULAR = {{ popular|tojson }}, STOCK = {{ stock_counts|tojson }}, MYSTATS = {{ mystats|tojson }}, MYORDERS = {{ myorders|tojson }}, OPEN_AT = {{ open_at|tojson }}, CLOSE_AT = {{ close_at|tojson }}, SHOP_TZ = {{ tz_name|tojson }}, HOURS = {{ hours_text|tojson }};
-const TIERS = {{ bulk_tiers|tojson }}, MAXQ = {{ max_qty }}, DEFAULT_CANDY = 'Jolly Rancher';
+const PHOTOS = {{ photos|tojson }}, BUILTIN = {{ builtin|tojson }}, MENU = {{ shop_menu|tojson }}, OUT_ITEMS = {{ candy_out|tojson }}, OUT_COLORS = {{ out|tojson }}, COLORS = {{ colors|tojson }}, RESTOCK = {{ restocking|tojson }}, POPULAR = {{ popular|tojson }}, STOCK = {{ stock_counts|tojson }}, MYSTATS = {{ mystats|tojson }}, MYORDERS = {{ myorders|tojson }}, OPEN_AT = {{ open_at|tojson }}, CLOSE_AT = {{ close_at|tojson }}, SHOP_TZ = {{ tz_name|tojson }}, HOURS = {{ hours_text|tojson }};
+const FREE = {{ free|tojson }}, TIERS = {{ bulk_tiers|tojson }}, MAXQ = {{ max_qty }}, DEFAULT_CANDY = 'Jolly Rancher';
 const HEX = {Blue:'#2b7de9', Red:'#e5262b', Green:'#2fb344', Purple:'#8b4fd8', Pink:'#f472b6'};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money = c => c >= 100 ? '$' + (c / 100).toFixed(2) : c + '¢';
-const usd = c => '$' + (c / 100).toFixed(2);
+const money = c => FREE ? 'Free' : c >= 100 ? '$' + (c / 100).toFixed(2) : c + '¢';
+const usd = c => FREE ? 'Free' : '$' + (c / 100).toFixed(2);
+document.body.classList.toggle('free', FREE); document.body.classList.toggle('one', MAXQ === 1);
 const pctFor = n => { const t = TIERS.find(t => n >= t[0]); return t ? t[1] : 0; };
 
 // ---------- product art (drawn here, so no image files are needed) ----------
@@ -482,11 +485,12 @@ try { cart = JSON.parse(sessionStorage.getItem('jrCart') || '[]'); if (!Array.is
 {% if success %}cart = []; try { sessionStorage.removeItem('jrCart'); } catch (e) {}{% endif %}
 const saveCart = () => { try { sessionStorage.setItem('jrCart', JSON.stringify(cart)); } catch (e) {} };
 const priceOf = (name) => { const m = MENU.find(x => x[0] === name); return m ? m[1] : null; };
-function baseOf(l) { if (l.other) return 300; if (l.candy === DEFAULT_CANDY) return (!l.color || l.color === 'Any') ? 10 : 25; return priceOf(l.candy) || 0; }
+function baseOf(l) { if (FREE) return 0; if (l.other) return 300; if (l.candy === DEFAULT_CANDY) return (!l.color || l.color === 'Any') ? 10 : 25; return priceOf(l.candy) || 0; }
 function labelOf(l) { if (l.other) return l.other + ' (custom candy)'; if (l.candy === DEFAULT_CANDY) return 'Jolly Rancher (' + ((!l.color || l.color === 'Any') ? 'any color' : l.color) + ')'; return l.candy; }
 const pieces = () => cart.reduce((n, l) => n + l.qty, 0);
 function addToCart(line) {
   const key = l => [l.candy, l.other, l.color].join('|'), ex = cart.find(l => key(l) === key(line));
+  if (MAXQ === 1) { cart = [{...line, qty: 1}]; saveCart(); drawCart(); return true; }
   const total = pieces() + line.qty;
   if (total > MAXQ) { err('One order can have at most ' + MAXQ + ' pieces in total (your cart has ' + pieces() + ').'); return false; }
   if (ex) ex.qty += line.qty; else { if (cart.length >= 12) { err('Your cart is full.'); return false; } cart.push(line); }
@@ -575,13 +579,12 @@ function drawGrid() {
     const gone = out || allOut;
     html += `<div class="prod" data-name="${esc(name)}">${jr ? '<span class="badge">Best seller</span>' : ''}<div class="img" data-img style="--tint:${hasPic(name) ? 'var(--photo-bg)' : (TINT[kindOf(name)] || '')}">${pic(name, kindOf(name), jr ? state.color : '')}</div>
       <div class="t">${esc(name)}</div>
-      <div class="price">${jr ? '10&cent;<small> any colour &middot; 25&cent; chosen colour</small>' : money(cents || 0)}</div>
+      <div class="price">${FREE ? 'Free' : jr ? '10&cent;<small> any colour &middot; 25&cent; chosen colour</small>' : money(cents || 0)}</div>
       ${jr ? '<div class="sw">' + colorSw(state.color) + '</div>' : ''}
       <div class="stock ${gone ? 'out' : ''}">${gone ? 'Out of stock' : (name in STOCK ? (STOCK[name] <= 3 ? 'Only ' + STOCK[name] + ' left' : STOCK[name] + ' in stock') : 'In stock')}</div>
       ${(() => { const keys = jr ? [name].concat(COLORS.filter(c => c !== 'Any')) : [name]; const parts = keys.filter(k => RESTOCK[k]).map(k => (k === name ? '' : k + ': ') + restockTxt(k)); return parts.length ? '<div class="rs">' + parts.map(esc).join(' &middot; ') + '</div>' : ''; })()}
       <div class="qrow"><select class="q" aria-label="Quantity">${Array.from({length: Math.max(1, Math.min(MAXQ, STOCK[name] ?? MAXQ))}, (_, k) => `<option>${k + 1}</option>`).join('')}</select><button type="button" class="abtn" data-add ${gone ? 'disabled' : ''}>Add to Cart</button></div></div>`;
   });
-  if (cat === 'All' && price.key === 'any' && !price.stock && !price.sort && (!term || 'custom candy request'.includes(term) || term.includes('custom'))) { n++; html += `<div class="prod" data-custom><div class="img">${art('star')}</div><div class="t">Any other candy (we'll get it)</div><div class="price">$3.00<small> each</small></div><input class="cust" type="text" maxlength="40" placeholder="Type the candy you want" aria-label="Custom candy"><div class="stock">Special request</div><div class="qrow"><select class="q" aria-label="Quantity">${Array.from({length: MAXQ}, (_, k) => `<option>${k + 1}</option>`).join('')}</select><button type="button" class="abtn" data-add>Add to Cart</button></div></div>`; }
   g.innerHTML = html; document.getElementById('noRes').style.display = n ? 'none' : '';
   document.getElementById('gridTitle').textContent = term ? 'Results for "' + term + '"' : (cat === 'All' ? 'All candy' : cat);
   document.getElementById('resCount').textContent = n + ' result' + (n === 1 ? '' : 's');
@@ -594,8 +597,7 @@ document.getElementById('grid').addEventListener('click', e => {
   const add = e.target.closest('[data-add]'); if (!add || add.disabled) return;
   const card = add.closest('.prod'), qty = +card.querySelector('select.q').value;
   let line;
-  if (card.hasAttribute('data-custom')) { const t = card.querySelector('.cust').value.trim().replace(/\s+/g, ' '); if (!t) { err('Type which candy you want first.'); return; } line = {candy: DEFAULT_CANDY, other: t, color: '', qty}; }
-  else { const name = card.dataset.name; line = {candy: name, other: '', color: name === DEFAULT_CANDY ? state.color : '', qty}; }
+  { const name = card.dataset.name; line = {candy: name, other: '', color: name === DEFAULT_CANDY ? state.color : '', qty}; }
   if (addToCart(line)) { add.textContent = 'Added ✓'; setTimeout(() => { add.textContent = 'Add to Cart'; }, 1100); }
 });
 try { const s = localStorage.getItem('jrColor'); if (s && COLORS.includes(s) && !OUT_COLORS.includes(s)) state.color = s; } catch (e) {}
@@ -615,7 +617,7 @@ function drawStats() {
   const fmt = d => d ? new Date(d + 'T12:00:00').toLocaleDateString([], {month: 'short', day: 'numeric', year: 'numeric'}) : '';
   sub.textContent = 'Counted from your orders since ' + fmt(m.first) + '.';
   const top = m.top[0], max = Math.max(...m.top.map(x => x.pieces));
-  body.innerHTML = `<div class="fav"><div class="im">${pic(top.item, kindOf(top.item), top.item === DEFAULT_CANDY ? (m.fav_color || 'Any') : '')}</div><div><small>Your most bought candy</small><h2>${esc(top.item)}</h2><div>${top.pieces} piece${top.pieces === 1 ? '' : 's'} &middot; ${usd(top.cents)} spent${top.item === DEFAULT_CANDY && m.fav_color ? ' &middot; favourite colour: ' + esc(m.fav_color) : ''}</div></div></div>
+  body.innerHTML = `<div class="fav"><div class="im">${pic(top.item, kindOf(top.item), top.item === DEFAULT_CANDY ? (m.fav_color || 'Any') : '')}</div><div><small>Your most bought candy</small><h2>${esc(top.item)}</h2><div>${top.pieces} piece${top.pieces === 1 ? '' : 's'}${FREE ? '' : ' &middot; ' + usd(top.cents) + ' spent'}${top.item === DEFAULT_CANDY && m.fav_color ? ' &middot; favourite colour: ' + esc(m.fav_color) : ''}</div></div></div>
     <div class="st"><div><b>${usd(m.spent)}</b><span>Total spent</span></div><div><b>${m.pieces}</b><span>Pieces bought</span></div><div><b>${m.orders}</b><span>Order${m.orders === 1 ? '' : 's'}</span></div><div><b>${usd(Math.round(m.spent / m.orders))}</b><span>Average order</span></div></div>
     <h2 style="margin:18px 0 10px">Your top candy</h2>
     <ol class="rank">${m.top.map((x, i) => `<li><span class="n">${i + 1}</span><div class="im">${pic(x.item, kindOf(x.item), x.item === DEFAULT_CANDY ? 'Any' : '')}</div><div><div class="nm">${esc(x.item)}</div><div class="bar"><i style="width:${Math.max(6, Math.round(x.pieces / max * 100))}%"></i></div></div><div class="amt">${usd(x.cents)}<small>${x.pieces} piece${x.pieces === 1 ? '' : 's'}</small></div></li>`).join('')}</ol>`;
@@ -631,7 +633,7 @@ function drawOrders() {
   const when = o => new Date(o.day + 'T12:00:00').toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'});
   box.innerHTML = MYORDERS.map((o, i) => `<div class="ord" data-i="${i}"><div class="top"><span><span class="pill ${o.status === 'done' ? 'done' : 'new'}">${o.status === 'done' ? 'Ready / picked up' : 'Placed'}</span> <span class="when">${when(o)}${o.pickup ? ' &middot; ' + esc(o.pickup) : ''}</span></div>
     <ul>${o.lines.map(l => `<li>${l.qty} &times; ${esc(l.item)}${l.color ? ' (' + esc(l.color) + ')' : ''}</li>`).join('')}</ul>
-    <div class="tot">Pay ${usd(o.total)} at pickup</div>
+    <div class="tot">${FREE ? 'Free, nothing to pay' : 'Pay ' + usd(o.total) + ' at pickup'}</div>
     ${o.can_cancel ? `<div class="acts"><button type="button" class="btn" data-cancel="${i}">Cancel order</button></div>` : ''}</div>`).join('');
 }
 document.addEventListener('click', async e => {
